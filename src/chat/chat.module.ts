@@ -1,22 +1,30 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { ChatService } from './chat.service';
+import { AuthModule } from '../auth/auth.module';
+import { ImagesModule } from '../images/images.module';
+import { UsersModule } from '../users/users.module';
 import { ChatController } from './chat.controller';
-import { ChatMessage, ChatMessageSchema } from './schemas/chat.schema';
-import { ChatGateway } from './gateway/chat.gateway';
-import { JwtModule } from '@nestjs/jwt';
-import { UsersModule } from '../users/users.module'; // Import UsersModule to access UsersService
+import { ChatGateway } from './chat.gateway';
+import {
+  Message,
+  MessageSchema,
+  ReadMark,
+  ReadMarkSchema,
+  Room,
+  RoomSchema,
+} from './chat.schemas';
+import { ChatService } from './chat.service';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
-      { name: ChatMessage.name, schema: ChatMessageSchema },
+      { name: Message.name, schema: MessageSchema },
+      { name: Room.name, schema: RoomSchema },
+      { name: ReadMark.name, schema: ReadMarkSchema },
     ]),
+    AuthModule,
+    ImagesModule,
     UsersModule,
-    JwtModule.register({
-      secret: 'ThisIsMySuperSecretKey123!@#', // must match AuthModule
-      signOptions: { expiresIn: '1h' },
-    }),
   ],
   controllers: [ChatController],
   providers: [ChatService, ChatGateway],

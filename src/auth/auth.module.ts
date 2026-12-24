@@ -1,24 +1,26 @@
-import { JwtModule } from '@nestjs/jwt';
-import { PassportModule } from '@nestjs/passport';
 import { Module } from '@nestjs/common';
-import { AuthService } from './auth.service';
+import { JwtModule } from '@nestjs/jwt';
+import { APP_CONFIG, AppConfig } from '../config';
+import { ImagesModule } from '../images/images.module';
+import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
-import { JwtStrategy } from './jwt.strategy';
-import { UsersModule } from '../users/users.module'; // Import UsersModule to access user data
+import { AuthService } from './auth.service';
 
 @Module({
   imports: [
-    PassportModule,
-    JwtModule.register({
-      secret: 'ThisIsMySuperSecretKey123!@#',
-      signOptions: { expiresIn: '1h' },
-    }),
     UsersModule,
+    ImagesModule,
+    JwtModule.registerAsync({
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) => ({
+        secret: config.jwtSecret,
+        signOptions: { expiresIn: config.sessionSeconds, algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
+      }),
+    }),
   ],
-  providers: [AuthService, JwtStrategy],
   controllers: [AuthController],
+  providers: [AuthService],
+  exports: [AuthService],
 })
 export class AuthModule {}
-
-
-

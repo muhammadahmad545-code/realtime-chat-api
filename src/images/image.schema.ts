@@ -1,0 +1,26 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+
+/**
+ * Pictures live in the database, not on disk: free hosts wipe the disk on every restart.
+ * The id is a random UUID, so picture addresses cannot be guessed.
+ */
+@Schema({ collection: 'images', versionKey: false })
+export class Image {
+  @Prop({ type: String, required: true })
+  _id: string;
+
+  @Prop({ type: Buffer, required: true })
+  data: Buffer;
+
+  @Prop({ required: true })
+  type: string;
+
+  @Prop({ required: true })
+  owner: string;
+
+  /** Set while a picture is uploaded but not used yet. MongoDB then removes it by itself. */
+  @Prop({ type: Date, expires: 0 })
+  expiresAt?: Date;
+}
+
+export const ImageSchema = SchemaFactory.createForClass(Image);
