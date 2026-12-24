@@ -24,7 +24,7 @@ import {
   ChangeRoomDto,
   CreateRoomDto,
   InviteCodeDto,
-  NotifyDto,
+  MyRoomDto,
   RemoveMemberDto,
   RoomDto,
   RoomMemberDto,
@@ -124,13 +124,15 @@ export class RoomsController {
 
   @Patch('rooms/:room/me')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Which messages to be told about' })
-  notify(
+  @ApiOperation({
+    summary: 'Which messages to be told about, and whether to keep it on top',
+  })
+  changeMine(
     @Me() me: string,
     @Param() { room }: RoomDto,
-    @Body() { notify }: NotifyDto,
+    @Body() dto: MyRoomDto,
   ) {
-    return this.members.setNotify(room, me, notify);
+    return this.members.changeMine(room, me, dto);
   }
 
   @Patch('rooms/:room/members/:username')

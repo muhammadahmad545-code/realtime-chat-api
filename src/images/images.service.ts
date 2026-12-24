@@ -9,8 +9,9 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
 import { Model } from 'mongoose';
+import { RateLimiter } from '../common/rate-limiter';
 import { Image } from './image.schema';
-import { detectImageType } from './image-type';
+import { detectImageType, detectSoundType } from './image-type';
 
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 /** Free databases are small: one person must not be able to fill it. */
@@ -20,6 +21,9 @@ const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
 
 @Injectable()
 export class ImagesService implements OnModuleInit {
+  /** Per person, because people on the same network share one address. */
+  private readonly uploads = new RateLimiter(20, 60_000);
+
   constructor(@InjectModel(Image.name) private readonly images: Model<Image>) {}
 
   async onModuleInit() {
@@ -39,10 +43,34 @@ export class ImagesService implements OnModuleInit {
 
   /** Saves a picture that is deleted after an hour unless `claim` is called. */
   async upload(data: Buffer, owner: string): Promise<string> {
-    const type = this.checkType(data);
+    return this.save(data, this.checkType(data), owner);
+  }
+
+  /** The same for a voice message. */
+  async uploadSound(data: Buffer, owner: string): Promise<string> {
+    const type = detectSoundType(data);
+    if (!type) {
+      throw new BadRequestException('This is not a recording we can play');
+    }
+    return this.save(data, type, owner);
+  }
+
+  /** A second one for another message, so that deleting one leaves the other. */
+  async copy(id: string, owner: string): Promise<string> {
+    const { data, type } = await this.get(id);
+    return this.save(data, type, owner);
+  }
+
+  private async save(data: Buffer, type: string, owner: string) {
+    if (!this.uploads.allow(owner)) {
+      throw new HttpException(
+        'You are sending files very quickly. Wait a moment.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     if ((await this.usedToday(owner)) + data.length > MAX_BYTES_PER_DAY) {
       throw new HttpException(
-        'You have added a lot of pictures today. Please try again tomorrow.',
+        'You have sent a lot of pictures and recordings today. Please try again tomorrow.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
@@ -57,10 +85,19 @@ export class ImagesService implements OnModuleInit {
     return image._id;
   }
 
-  /** Keeps an uploaded picture for good. False if it is gone, used, or someone else's. */
-  async claim(id: string, owner: string): Promise<boolean> {
+  /** Keeps an upload for good. False if it is gone, used, someone else's or another kind. */
+  async claim(
+    id: string,
+    owner: string,
+    kind: 'image' | 'audio' = 'image',
+  ): Promise<boolean> {
     const result = await this.images.updateOne(
-      { _id: id, owner, expiresAt: { $gt: new Date() } },
+      {
+        _id: id,
+        owner,
+        type: new RegExp(`^${kind}/`),
+        expiresAt: { $gt: new Date() },
+      },
       { $unset: { expiresAt: 1 } },
     );
     return result.modifiedCount === 1;
@@ -68,7 +105,7 @@ export class ImagesService implements OnModuleInit {
 
   async get(id: string) {
     const image = await this.images.findById(id);
-    if (!image) throw new NotFoundException('Picture not found');
+    if (!image) throw new NotFoundException('File not found');
     return image;
   }
 

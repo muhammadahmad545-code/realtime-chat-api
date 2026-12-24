@@ -79,6 +79,10 @@ export class Member {
   @Prop({ type: String, default: 'all', enum: NOTIFY })
   notify: Notify;
 
+  /** Stays above the other chats on this person's list. */
+  @Prop()
+  top?: boolean;
+
   /** May read but not write until then. */
   @Prop({ type: Date })
   mutedUntil?: Date;

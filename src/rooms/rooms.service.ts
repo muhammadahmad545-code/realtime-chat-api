@@ -17,6 +17,7 @@ import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { SavedService } from '../saved/saved.service';
 import type { PublicUser } from '../users/users.service';
 import {
   mayHandle,
@@ -56,6 +57,8 @@ export interface RoomInfo {
 export interface RoomSummary extends RoomInfo {
   role: Role;
   notify: Notify;
+  /** Kept above the other chats. */
+  top: boolean;
   mutedUntil: string | null;
   online: number;
   lastMessage: MessageView | null;
@@ -99,6 +102,7 @@ export class RoomsService implements OnModuleInit {
     private readonly views: MessageViews,
     private readonly notifications: NotificationsService,
     private readonly images: ImagesService,
+    private readonly saved: SavedService,
     private readonly live: LiveService,
   ) {}
 
@@ -135,7 +139,7 @@ export class RoomsService implements OnModuleInit {
     return toInfo(room);
   }
 
-  /** The rooms and conversations someone is in, the most recently active first. */
+  /** The rooms and conversations someone is in: kept on top, then the most recently active. */
   async mine(username: string): Promise<RoomSummary[]> {
     const memberships = await this.members.roomsOf(username);
     const byRoom = new Map(memberships.map((member) => [member.room, member]));
@@ -158,6 +162,7 @@ export class RoomsService implements OnModuleInit {
           ...toInfo(room, people.get(room.name)),
           role: member.role,
           notify: member.notify,
+          top: !!member.top,
           mutedUntil: mutedUntil(member)?.toISOString() ?? null,
           online: this.live.presence.count(room.name),
           lastMessage: lastByRoom.get(room.name) ?? null,
@@ -167,7 +172,10 @@ export class RoomsService implements OnModuleInit {
     );
     const active = (room: RoomSummary) =>
       room.lastMessage?.createdAt ?? room.createdAt;
-    return summaries.sort((a, b) => active(b).localeCompare(active(a)));
+    return summaries.sort(
+      (a, b) =>
+        Number(b.top) - Number(a.top) || active(b).localeCompare(active(a)),
+    );
   }
 
   private async unread(
@@ -236,6 +244,7 @@ export class RoomsService implements OnModuleInit {
         !!person && (await this.direct.isBlocked(username, person.username)),
       role: me.role,
       notify: me.notify,
+      top: !!me.top,
       mutedUntil: mutedUntil(me)?.toISOString() ?? null,
       members,
     };
@@ -354,15 +363,23 @@ export class RoomsService implements OnModuleInit {
     await this.rooms.deleteOne({ name });
     await this.memberships.deleteMany({ room: name });
     await this.live.closeRoom(name);
-    const pictures = await this.messages
-      .find({ room: name, image: { $exists: true } })
-      .select('image');
+    const files = await this.messages
+      .find({
+        room: name,
+        $or: [{ image: { $exists: true } }, { voice: { $exists: true } }],
+      })
+      .select('image voice');
     await Promise.all([
-      this.images.remove(pictures.map((message) => message.image!.id)),
+      this.images.remove(
+        files.flatMap(({ image, voice }) =>
+          [image, voice].flatMap((file) => file?.id ?? []),
+        ),
+      ),
       this.messages.deleteMany({ room: name }),
       this.bans.deleteMany({ room: name }),
       this.reports.deleteMany({ room: name }),
       this.notifications.forgetRoom(name),
+      this.saved.forgetRoom(name),
     ]);
     this.live.publicRoomsChanged();
   }

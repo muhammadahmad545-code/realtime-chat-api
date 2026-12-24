@@ -17,8 +17,9 @@ import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { mayHandle, MembersService, NO_ROOM } from '../rooms/members.service';
 import { isDirect, Member, Report, Room } from '../rooms/rooms.schemas';
+import { SavedService } from '../saved/saved.service';
 import { UsersService } from '../users/users.service';
-import { Message, MessageDocument, NOBODY } from './chat.schemas';
+import { Message, MessageDocument, NOBODY, Vote } from './chat.schemas';
 import { HistoryDto, SendMessageDto } from './dto/chat.dto';
 import { MessageViews, MessageView } from './message-views';
 
@@ -59,6 +60,7 @@ export class ChatService implements OnModuleInit {
     private readonly notifications: NotificationsService,
     private readonly users: UsersService,
     private readonly images: ImagesService,
+    private readonly saved: SavedService,
     private readonly live: LiveService,
   ) {}
 
@@ -69,14 +71,18 @@ export class ChatService implements OnModuleInit {
   // ---- Sending ----
 
   /** Saves a message and shows it to everyone in the room. */
-  async send(sender: string, dto: SendMessageDto): Promise<MessageView> {
+  async send(
+    sender: string,
+    dto: SendMessageDto,
+    from?: Message,
+  ): Promise<MessageView> {
     await this.members.needVoice(dto.room, sender);
     if (!this.sendLimit.allow(sender)) {
       throw tooFast(
         'You are sending messages too quickly. Wait a few seconds.',
       );
     }
-    const { message, created } = await this.create(sender, dto);
+    const { message, created } = await this.create(sender, dto, from);
     if (!created) return message;
 
     this.live.toViewers(dto.room, 'message', message);
@@ -88,14 +94,27 @@ export class ChatService implements OnModuleInit {
     return message;
   }
 
+  /** Sends a copy to another chat. It does not tell who wrote it or where. */
+  async forward(
+    username: string,
+    id: string,
+    room: string,
+    clientId?: string,
+  ): Promise<MessageView> {
+    const message = await this.find(username, id);
+    if (message.poll) {
+      throw new BadRequestException('A poll cannot be forwarded');
+    }
+    return this.send(username, { room, clientId }, message);
+  }
+
   private async create(
     sender: string,
     dto: SendMessageDto,
+    from?: Message,
   ): Promise<{ message: MessageView; created: boolean }> {
-    const content = (dto.content ?? '').trim();
-    if (!content && !dto.imageId) {
-      throw new BadRequestException('Write a message or add a picture');
-    }
+    const content = from ? from.content : (dto.content ?? '').trim();
+    if (!from) checkContent(content, dto);
     const earlier = await this.findSent(sender, dto.clientId);
     if (earlier) return { message: earlier, created: false };
 
@@ -109,9 +128,18 @@ export class ChatService implements OnModuleInit {
     ) {
       throw new BadRequestException('The message you are answering is gone');
     }
-    const mentions = await this.mentionsIn(dto.room, content);
-    if (dto.imageId && !(await this.images.claim(dto.imageId, sender))) {
+    // Names in a forwarded text were meant for the people of another chat.
+    const mentions = from
+      ? undefined
+      : await this.mentionsIn(dto.room, content);
+    const { image, voice } = from
+      ? await this.copyFiles(from, sender)
+      : filesOf(dto);
+    if (image && !(await this.images.claim(image.id, sender))) {
       throw new BadRequestException('Please add the picture again');
+    }
+    if (voice && !(await this.images.claim(voice.id, sender, 'audio'))) {
+      throw new BadRequestException('Please record the message again');
     }
 
     let saved: MessageDocument;
@@ -123,15 +151,17 @@ export class ChatService implements OnModuleInit {
         clientId: dto.clientId,
         mentions,
         replyTo: dto.replyTo ? new Types.ObjectId(dto.replyTo) : undefined,
-        image: dto.imageId
-          ? {
-              id: dto.imageId,
-              width: dto.imageWidth,
-              height: dto.imageHeight,
-            }
-          : undefined,
+        image,
+        voice,
+        poll: dto.pollOptions && {
+          options: dto.pollOptions,
+          multiple: !!dto.pollMultiple,
+        },
+        forwarded: from ? true : undefined,
       });
     } catch (error) {
+      // The copies made for a second try of the same forwarding.
+      if (from) await this.removeFiles({ image, voice });
       const twin =
         isDuplicateKey(error) && (await this.findSent(sender, dto.clientId));
       if (twin) return { message: twin, created: false };
@@ -145,10 +175,29 @@ export class ChatService implements OnModuleInit {
     if (!matchedCount) {
       // The room was deleted in this very moment.
       await this.messages.deleteOne({ _id: saved._id });
+      await this.removeFiles(saved);
       throw new NotFoundException(NO_ROOM);
     }
     const [message] = await this.views.present([saved]);
     return { message, created: true };
+  }
+
+  private async copyFiles({ image, voice }: Message, owner: string) {
+    return {
+      image: image && {
+        id: await this.images.copy(image.id, owner),
+        width: image.width,
+        height: image.height,
+      },
+      voice: voice && {
+        id: await this.images.copy(voice.id, owner),
+        seconds: voice.seconds,
+      },
+    };
+  }
+
+  private removeFiles({ image, voice }: Pick<Message, 'image' | 'voice'>) {
+    return this.images.remove([image, voice].flatMap((file) => file?.id ?? []));
   }
 
   /** Notifies the people a message is meant for, unless they turned the room off. */
@@ -174,7 +223,9 @@ export class ChatService implements OnModuleInit {
       room,
       from: sender,
       messageId: new Types.ObjectId(message._id),
-      text: message.content || 'Sent a picture',
+      text:
+        message.content ||
+        (message.voice ? 'Sent a voice message' : 'Sent a picture'),
     };
     await this.notifications.add(
       names.filter((name) => mentions.includes(name)),
@@ -193,6 +244,10 @@ export class ChatService implements OnModuleInit {
     await this.members.needVoice(message.room, username);
     if (message.sender !== username) {
       throw new ForbiddenException('You can only edit your own messages');
+    }
+    if (message.poll || message.voice || message.forwarded) {
+      // People already voted on this question, or it is not your own text.
+      throw new BadRequestException('This message cannot be edited');
     }
     const content = text.trim();
     if (!content && !message.image) {
@@ -213,19 +268,23 @@ export class ChatService implements OnModuleInit {
     if (message.sender !== username) {
       await this.members.needRankOver(message.room, username, message.sender);
     }
-    const { image } = message;
+    const files = { image: message.image, voice: message.voice };
     message.set({
       content: '',
       deletedAt: new Date(),
       image: undefined,
+      voice: undefined,
+      poll: undefined,
+      forwarded: undefined,
       reactions: undefined,
       mentions: undefined,
       replyTo: undefined,
       pinnedAt: undefined,
     });
     await message.save();
-    if (image) await this.images.remove([image.id]);
+    await this.removeFiles(files);
     await this.notifications.forgetMessage(message._id);
+    await this.saved.forgetMessage(message._id);
     return this.showChange(message, 'members');
   }
 
@@ -252,6 +311,66 @@ export class ChatService implements OnModuleInit {
       throw new BadRequestException('This message has enough reactions');
     }
     return this.showChange(changed, 'viewers');
+  }
+
+  /** These options replace whatever this person chose before. */
+  async vote(username: string, id: string, options: number[]) {
+    const message = await this.find(username, id);
+    await this.members.needVoice(message.room, username);
+    const { poll } = message;
+    if (!poll) throw new BadRequestException('This message is not a poll');
+    if (options.some((option) => option >= poll.options.length)) {
+      throw new BadRequestException('The poll does not have this answer');
+    }
+    if (options.length > 1 && !poll.multiple) {
+      throw new BadRequestException('Choose one answer');
+    }
+    const mine: Vote[] = options.map((option) => ({ option, username }));
+    // In one step, so two quick clicks can never leave two votes.
+    const changed = await this.messages.findOneAndUpdate(
+      {
+        _id: message._id,
+        deletedAt: { $exists: false },
+        'poll.closedAt': { $exists: false },
+      },
+      [
+        {
+          $set: {
+            'poll.votes': {
+              $concatArrays: [
+                {
+                  $filter: {
+                    input: '$poll.votes',
+                    cond: { $ne: ['$$this.username', { $literal: username }] },
+                  },
+                },
+                { $literal: mine },
+              ],
+            },
+          },
+        },
+      ],
+      { returnDocument: 'after', updatePipeline: true },
+    );
+    if (!changed) throw new BadRequestException('This poll has ended');
+    return this.showChange(changed, 'viewers');
+  }
+
+  async closePoll(username: string, id: string) {
+    const message = await this.find(username, id);
+    if (message.sender !== username) {
+      await this.members.needRankOver(message.room, username, message.sender);
+    }
+    if (!message.poll) {
+      throw new BadRequestException('This message is not a poll');
+    }
+    // Only this one field, so a vote at the same moment is not lost.
+    const changed = await this.messages.findOneAndUpdate(
+      { _id: message._id, poll: { $exists: true } },
+      { $min: { 'poll.closedAt': new Date() } },
+      { returnDocument: 'after' },
+    );
+    return this.showChange(changed ?? message, 'viewers');
   }
 
   async pin(username: string, id: string, pinned: boolean) {
@@ -294,7 +413,7 @@ export class ChatService implements OnModuleInit {
         messageId: message._id,
         from: username,
         author: message.sender,
-        text: message.content || (message.image ? 'A picture' : ''),
+        text: whatItSays(message),
         reason,
       });
     } catch (error) {
@@ -303,7 +422,7 @@ export class ChatService implements OnModuleInit {
     }
     const staff = await this.members.staffOf(message.room);
     const report = { author: message.sender, from: username };
-    const said = message.content || 'A picture';
+    const said = whatItSays(message);
     await this.notifications.add(
       staff.filter(
         (name) => name !== username && mayHandle(name, report, staff),
@@ -435,9 +554,14 @@ export class ChatService implements OnModuleInit {
       { mentions: username },
       { $pull: { mentions: username } },
     );
+    await this.messages.updateMany(
+      { 'poll.votes.username': username },
+      { $pull: { 'poll.votes': { username } } },
+    );
     await this.reports.deleteMany({
       $or: [{ from: username }, { author: username }],
     });
+    await this.saved.forgetPerson(username);
   }
 
   // ---- Helpers ----
@@ -484,6 +608,34 @@ export class ChatService implements OnModuleInit {
     return found && (await this.views.present([found]))[0];
   }
 }
+
+/** A message is a text and/or picture, a poll with its question, or a recording. */
+function checkContent(content: string, dto: SendMessageDto) {
+  if (dto.voiceId) {
+    if (!dto.voiceSeconds || content || dto.imageId || dto.pollOptions) {
+      throw new BadRequestException('A voice message is sent on its own');
+    }
+  } else if (dto.pollOptions) {
+    if (!content) throw new BadRequestException('A poll needs a question');
+    if (dto.imageId) {
+      throw new BadRequestException('A poll cannot have a picture');
+    }
+  } else if (!content && !dto.imageId) {
+    throw new BadRequestException('Write a message or add a picture');
+  }
+}
+
+const filesOf = (dto: SendMessageDto): Pick<Message, 'image' | 'voice'> => ({
+  image: dto.imageId
+    ? { id: dto.imageId, width: dto.imageWidth, height: dto.imageHeight }
+    : undefined,
+  voice: dto.voiceId
+    ? { id: dto.voiceId, seconds: dto.voiceSeconds! }
+    : undefined,
+});
+
+const whatItSays = ({ content, voice }: Message) =>
+  content || (voice ? 'A voice message' : 'A picture');
 
 const tooFast = (text: string) =>
   new HttpException(text, HttpStatus.TOO_MANY_REQUESTS);

@@ -23,12 +23,7 @@ import { LimitAttempts } from '../auth/auth.controller';
 import { ConfirmDto } from '../auth/auth.dto';
 import { AuthGuard, CurrentUser, Me } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
-import {
-  LimitUploads,
-  needFile,
-  PictureBody,
-  PictureUpload,
-} from '../chat/chat.controller';
+import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
 import { ChatService } from '../chat/chat.service';
 import { SearchLimit } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
@@ -109,7 +104,6 @@ export class AccountController {
   }
 
   @Put('me/avatar')
-  @LimitUploads()
   @PictureUpload()
   @PictureBody()
   @ApiConsumes('multipart/form-data')

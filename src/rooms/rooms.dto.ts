@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsBooleanString,
   IsIn,
   IsInt,
@@ -110,10 +111,16 @@ export class RemoveMemberDto {
   ban?: string;
 }
 
-export class NotifyDto {
-  @ApiProperty({ enum: NOTIFY })
+export class MyRoomDto {
+  @ApiProperty({ required: false, enum: NOTIFY })
+  @IsOptional()
   @IsIn(NOTIFY)
-  notify: Notify;
+  notify?: Notify;
+
+  @ApiProperty({ required: false, description: 'Keep above your other chats' })
+  @IsOptional()
+  @IsBoolean()
+  top?: boolean;
 }
 
 export class InviteCodeDto {

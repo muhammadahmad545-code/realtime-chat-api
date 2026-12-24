@@ -66,6 +66,17 @@ describe('connection and pictures', () => {
       await get(`/images/${imageId}`).expect(404);
     });
 
+    it('are limited per person, not per network', async () => {
+      await Promise.all(Array.from({ length: 20 }, () => upload()));
+      await chat.t
+        .http()
+        .post('/chat/images')
+        .set('Authorization', bearer(chat.ann))
+        .attach('image', PNG, 'a.png')
+        .expect(429);
+      await upload(chat.bob);
+    });
+
     it('have a daily limit per person', async () => {
       const images = chat.t.app.get<Model<Image>>(getModelToken(Image.name));
       await images.updateMany({}, { $set: { size: 0 } });

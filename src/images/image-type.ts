@@ -15,3 +15,17 @@ export function detectImageType(data: Buffer): ImageType | null {
   if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'image/webp';
   return null;
 }
+
+export type SoundType = 'audio/webm' | 'audio/mp4' | 'audio/ogg';
+
+/** The same for the kinds of sound that browsers record. */
+export function detectSoundType(data: Buffer): SoundType | null {
+  const text = (start: number, end: number) =>
+    data.toString('latin1', start, end);
+
+  if (data.length < 12) return null;
+  if (text(0, 4) === '\x1a\x45\xdf\xa3') return 'audio/webm';
+  if (text(4, 8) === 'ftyp') return 'audio/mp4';
+  if (text(0, 4) === 'OggS') return 'audio/ogg';
+  return null;
+}

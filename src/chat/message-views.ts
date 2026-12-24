@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { PublicUser, UsersService } from '../users/users.service';
-import { Message, MessageDocument, NOBODY } from './chat.schemas';
+import { Message, MessageDocument, NOBODY, Poll } from './chat.schemas';
 
 const QUOTE_LENGTH = 140;
 
@@ -12,7 +12,15 @@ export interface Quote {
   name: string;
   content: string;
   hasImage: boolean;
+  hasVoice: boolean;
+  hasPoll: boolean;
   deleted: boolean;
+}
+
+export interface PollView {
+  options: { text: string; users: string[] }[];
+  multiple: boolean;
+  closed: boolean;
 }
 
 export interface MessageView {
@@ -24,6 +32,9 @@ export interface MessageView {
   avatar: string | null;
   content: string;
   image: { id: string; width?: number; height?: number } | null;
+  voice: { id: string; seconds: number } | null;
+  poll: PollView | null;
+  forwarded: boolean;
   replyTo: Quote | null;
   mentions: string[];
   /** In the order they were first used. */
@@ -69,6 +80,11 @@ export class MessageViews {
               height: message.image.height,
             }
           : null,
+        voice: message.voice
+          ? { id: message.voice.id, seconds: message.voice.seconds }
+          : null,
+        poll: message.poll ? count(message.poll) : null,
+        forwarded: !!message.forwarded,
         replyTo: quote
           ? {
               _id: quote.id,
@@ -76,6 +92,8 @@ export class MessageViews {
               name: nameOf(quote.sender, people),
               content: quote.content.slice(0, QUOTE_LENGTH),
               hasImage: !!quote.image,
+              hasVoice: !!quote.voice,
+              hasPoll: !!quote.poll,
               deleted: !!quote.deletedAt,
             }
           : null,
@@ -95,6 +113,17 @@ const nameOf = (username: string, people: Map<string, PublicUser>) =>
   username === NOBODY
     ? 'Deleted account'
     : (people.get(username)?.name ?? username);
+
+const count = ({ options, votes, multiple, closedAt }: Poll): PollView => ({
+  options: options.map((text, option) => ({
+    text,
+    users: votes
+      .filter((vote) => vote.option === option)
+      .map((vote) => vote.username),
+  })),
+  multiple,
+  closed: !!closedAt,
+});
 
 function group({ reactions }: Message) {
   const byEmoji = new Map<string, string[]>();

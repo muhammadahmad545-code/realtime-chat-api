@@ -25,7 +25,9 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 - **Profiles**: picture, display name, status and a short description.
 - **Rooms**: public rooms anyone can find and join, or private rooms with an invitation link or personal invitation. Each has an owner, admins, a description, an emoji and a limit on the number of people.
 - **Direct messages**: a conversation between two people, without a room. It can be hidden, and people can be blocked.
-- **Messages**: text and pictures, answers, reactions, editing, deleting, pinning and search. History comes 50 at a time.
+- **Messages**: text, pictures and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
+- **Polls**: one or several answers, votes can be changed, and whoever made a poll or an admin can end it.
+- **For yourself**: save messages to a private list, and keep chats at the top.
 - **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
 - **Notifications**: mentions, answers, invitations and reports, with a setting per room.
 - **Moderation**: mute, remove or ban people, delete messages, handle reports.
@@ -34,10 +36,10 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 
 | | Member | Admin | Owner |
 |---|---|---|---|
-| Read, write, react, report | yes | yes | yes |
+| Read, write, react, vote, report | yes | yes | yes |
 | Invite people | public rooms | yes | yes |
 | Description, emoji, pins, invitation link, reports | | yes | yes |
-| Mute, remove, ban, delete messages | | members | everyone |
+| Mute, remove, ban, delete messages, end polls | | members | everyone |
 | Roles, private or public, size, hand over, delete | | | yes |
 
 In a direct conversation both people are members: each can pin messages, change their own, and block the other. A blocked person cannot send direct messages or invitations.
@@ -58,8 +60,11 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 | People are counted by connection | Closing one of two tabs does not show you as offline |
 | A direct conversation is stored as a private room for two without an owner | Messages, read marks, search and live events work the same, and every permission check applies |
 | Only people who are looking at the public rooms hear about changes there, at most every three seconds | The list stays current without sending every change to everyone |
+| A vote replaces the earlier one in a single database step | Two quick clicks can never leave two votes |
+| Forwarding copies the picture or recording, and says nothing about where it is from | Deleting one message leaves the other, and private rooms stay private |
+| Recordings can be fetched in parts (HTTP ranges) | Safari does not play sound without it |
 | Room updates only go to that room's members | Less traffic, and private rooms stay private |
-| Pictures are stored in MongoDB | Free hosts wipe the disk on every restart |
+| Pictures and recordings are stored in MongoDB | Free hosts wipe the disk on every restart |
 
 ### Security
 
@@ -68,15 +73,15 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - The recovery code is random (98 bits), stored only as a hash, works once, and ends all sign-ins when used.
 - The app does not start on a live site without a strong `JWT_SECRET`.
 - Someone who is removed from a room stops getting its events on all devices immediately.
-- Uploads are checked by their real content, not their name, limited per day, and served in a way that cannot run as a page.
+- Uploads are checked by their real content, not their name, limited per person and day, and served in a way that cannot run as a page.
 - Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
-- Deleting a message really removes its text and picture. Deleting an account takes the name off all its messages.
+- Deleting a message really removes its text, picture or recording. Deleting an account takes the name off all its messages.
 - Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad".
 
 ### Limits to know about
 
 - Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as the Redis adapter for Socket.IO.
-- Picture links work for anyone who has the link. The addresses are random and cannot be guessed.
+- Links to pictures and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
 - Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
 - Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
 - Messages are not end-to-end encrypted: whoever runs the server and its database could read them.
@@ -96,7 +101,8 @@ Send the token as `Authorization: Bearer <token>`. Try every endpoint in the doc
 | Direct messages | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username` |
 | Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
 | Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
-| Messages | `POST /chat/send`, `/chat/images` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report` · `PUT /chat/messages/:id/pin` · `GET /rooms/:room/pins`, `search?q=`, `reports` |
+| Messages | `POST /chat/send`, `/chat/images`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `reports` |
+| Saved messages | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id` |
 | Other | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health` |
 
 ## Live events
@@ -110,7 +116,7 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 |---|---|---|
 | `join` | `room` | Opens a room, and joins it if it is public. Answers with `online` and `readers` (each person's last read message) |
 | `leave` | `room` | Closes it on this device; you stay a member |
-| `message` | `room`, `content`, `imageId?`, `replyTo?`, `clientId?` | Answers with the saved `message` |
+| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `voiceId?` or `pollOptions?` | Answers with the saved `message` |
 | `typing` | `room`, `typing` | |
 | `seen` | `room`, `messageId` | You have read up to this message |
 | `browse` | `on` | Start or stop hearing about changes to the public rooms |
@@ -118,11 +124,11 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 | You receive | When | Who gets it |
 |---|---|---|
 | `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
-| `message:update` | A message was edited, deleted, pinned or got a reaction | People who have it open; edits and deletions go to all members |
+| `message:update` | A message was edited, deleted, pinned, or got a reaction or a vote | People who have it open; edits and deletions go to all members |
 | `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
 | `profile` | Someone changed their name, picture or status | People who share a room with them |
 | `discover` | Public rooms were added, changed or removed | People who sent `browse` |
-| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked` | Something changed for you | You, on all your devices |
+| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved` | Something changed for you | You, on all your devices |
 
 ## Settings
 

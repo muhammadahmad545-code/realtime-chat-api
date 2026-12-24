@@ -1,5 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsInt,
   IsMongoId,
@@ -11,9 +15,14 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { IsEmoji } from '../../common/emoji';
 import { RoomDto } from '../../rooms/rooms.dto';
 import { Trim } from '../../users/users.dto';
+
+/** Five minutes. */
+export const MAX_VOICE_SECONDS = 300;
+export const MAX_POLL_OPTIONS = 10;
 
 export class SendMessageDto extends RoomDto {
   @ApiProperty({ example: 'Hello everyone', required: false, maxLength: 2000 })
@@ -43,6 +52,55 @@ export class SendMessageDto extends RoomDto {
   @Min(1)
   @Max(20_000)
   imageHeight?: number;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Id of a recording sent to POST /chat/voice just before. It is sent without text or picture.',
+  })
+  @IsOptional()
+  @IsUUID()
+  voiceId?: string;
+
+  @ApiProperty({ required: false, description: 'Length of the recording' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_VOICE_SECONDS)
+  voiceSeconds?: number;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description: 'Makes this a poll; `content` is the question',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(2, { message: 'A poll needs at least two answers' })
+  @ArrayMaxSize(MAX_POLL_OPTIONS, {
+    message: `A poll can have up to ${MAX_POLL_OPTIONS} answers`,
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    Array.isArray(value)
+      ? value.map((text: unknown) =>
+          typeof text === 'string' ? text.trim() : text,
+        )
+      : value,
+  )
+  @IsString({ each: true })
+  @Length(1, 80, {
+    each: true,
+    message: 'Each answer needs 1 to 80 characters',
+  })
+  @ArrayUnique((text: unknown) => String(text).toLowerCase(), {
+    message: 'Two answers are the same',
+  })
+  pollOptions?: string[];
+
+  @ApiProperty({ required: false, description: 'More than one answer allowed' })
+  @IsOptional()
+  @IsBoolean()
+  pollMultiple?: boolean;
 
   @ApiProperty({
     required: false,
@@ -89,6 +147,27 @@ export class PinDto {
   @ApiProperty()
   @IsBoolean()
   pinned: boolean;
+}
+
+export class VoteDto {
+  @ApiProperty({
+    type: [Number],
+    description:
+      'Places of the answers you choose, starting at 0. They replace your earlier vote; an empty list takes it back.',
+  })
+  @IsArray()
+  @ArrayMaxSize(MAX_POLL_OPTIONS)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  options: number[];
+}
+
+export class ForwardDto extends RoomDto {
+  @ApiProperty({ required: false, description: 'Like when sending a message' })
+  @IsOptional()
+  @IsUUID()
+  clientId?: string;
 }
 
 export class SearchMessagesDto {

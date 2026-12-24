@@ -17,6 +17,41 @@ export class MessageImage {
 }
 
 @Schema({ _id: false })
+export class MessageVoice {
+  @Prop({ required: true })
+  id: string;
+
+  @Prop({ required: true })
+  seconds: number;
+}
+
+@Schema({ _id: false })
+export class Vote {
+  /** Place in the list of options. */
+  @Prop({ required: true })
+  option: number;
+
+  @Prop({ required: true })
+  username: string;
+}
+
+/** The question is the text of the message, so search and previews find it. */
+@Schema({ _id: false })
+export class Poll {
+  @Prop({ type: [String], required: true })
+  options: string[];
+
+  @Prop({ default: false })
+  multiple: boolean;
+
+  @Prop({ type: [SchemaFactory.createForClass(Vote)], default: [] })
+  votes: Vote[];
+
+  @Prop({ type: Date })
+  closedAt?: Date;
+}
+
+@Schema({ _id: false })
 export class Reaction {
   @Prop({ required: true })
   emoji: string;
@@ -42,6 +77,16 @@ export class Message {
 
   @Prop({ type: SchemaFactory.createForClass(MessageImage) })
   image?: MessageImage;
+
+  @Prop({ type: SchemaFactory.createForClass(MessageVoice) })
+  voice?: MessageVoice;
+
+  @Prop({ type: SchemaFactory.createForClass(Poll) })
+  poll?: Poll;
+
+  /** Passed on from another chat. It does not say from where or whom. */
+  @Prop()
+  forwarded?: boolean;
 
   @Prop({ type: Types.ObjectId })
   replyTo?: Types.ObjectId;

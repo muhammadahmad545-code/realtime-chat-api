@@ -17,7 +17,7 @@ import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PublicUser, UsersService } from '../users/users.service';
-import { ChangeMemberDto } from './rooms.dto';
+import { ChangeMemberDto, MyRoomDto } from './rooms.dto';
 import {
   Ban,
   DIRECT_PREFIX,
@@ -25,7 +25,6 @@ import {
   MAX_MEMBERS,
   Member,
   MemberDocument,
-  Notify,
   rank,
   Role,
   Room,
@@ -277,9 +276,11 @@ export class MembersService implements OnModuleInit {
     return heir?.username;
   }
 
-  async setNotify(room: string, username: string, notify: Notify) {
+  /** What only matters to this person: notifications, and the place on their list. */
+  async changeMine(room: string, username: string, dto: MyRoomDto) {
     const member = await this.need(room, username);
-    member.notify = notify;
+    if (dto.notify) member.notify = dto.notify;
+    if (dto.top !== undefined) member.top = dto.top || undefined;
     await member.save();
     this.live.toUser(username, 'rooms');
   }

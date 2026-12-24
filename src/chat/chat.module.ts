@@ -25,6 +25,9 @@ import {
   RoomSchema,
 } from '../rooms/rooms.schemas';
 import { RoomsService } from '../rooms/rooms.service';
+import { Saved, SavedSchema } from '../saved/saved.schema';
+import { SavedController } from '../saved/saved.controller';
+import { SavedService } from '../saved/saved.service';
 import { UsersModule } from '../users/users.module';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
@@ -42,6 +45,7 @@ import { MessageViews } from './message-views';
       { name: Block.name, schema: BlockSchema },
       { name: Report.name, schema: ReportSchema },
       { name: Notification.name, schema: NotificationSchema },
+      { name: Saved.name, schema: SavedSchema },
     ]),
     AuthModule,
     ImagesModule,
@@ -53,6 +57,7 @@ import { MessageViews } from './message-views';
     NotificationsController,
     AccountController,
     DirectController,
+    SavedController,
   ],
   providers: [
     MessageViews,
@@ -61,6 +66,7 @@ import { MessageViews } from './message-views';
     RoomsService,
     ChatService,
     NotificationsService,
+    SavedService,
     ChatGateway,
   ],
 })

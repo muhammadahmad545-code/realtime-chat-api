@@ -22,18 +22,20 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { ImagesService, MAX_IMAGE_BYTES } from '../images/images.service';
 import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
 import {
   EditMessageDto,
+  ForwardDto,
   HistoryDto,
   MessageIdDto,
   PinDto,
   ReactDto,
   SendMessageDto,
+  VoteDto,
 } from './dto/chat.dto';
 
 export const PictureUpload = () =>
@@ -49,11 +51,12 @@ export const PictureBody = () =>
       properties: { image: { type: 'string', format: 'binary' } },
     },
   });
-export const LimitUploads = () =>
-  Throttle({ default: { ttl: 60_000, limit: 20 } });
 
-export function needFile(file?: Express.Multer.File): Buffer {
-  if (!file) throw new BadRequestException('Choose a picture');
+export function needFile(
+  file?: Express.Multer.File,
+  problem = 'Choose a picture',
+): Buffer {
+  if (!file) throw new BadRequestException(problem);
   return file.buffer;
 }
 
@@ -74,7 +77,6 @@ export class ChatController {
   }
 
   @Post('images')
-  @LimitUploads()
   @PictureUpload()
   @PictureBody()
   @ApiConsumes('multipart/form-data')
@@ -87,6 +89,32 @@ export class ChatController {
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return { id: await this.images.upload(needFile(file), me) };
+  }
+
+  @Post('voice')
+  @UseInterceptors(
+    FileInterceptor('voice', {
+      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+    }),
+  )
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { voice: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Upload a recording for a voice message',
+    description:
+      'WebM, MP4 or Ogg. It is deleted after an hour if no message uses it.',
+  })
+  async uploadVoice(
+    @Me() me: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    const data = needFile(file, 'The recording is missing');
+    return { id: await this.images.uploadSound(data, me) };
   }
 
   @Get(':room')
@@ -127,6 +155,33 @@ export class ChatController {
     @Body() { emoji, on }: ReactDto,
   ) {
     return this.chat.react(me, id, emoji, on);
+  }
+
+  @Put('messages/:id/vote')
+  @ApiOperation({ summary: 'Vote in a poll, change your vote or take it back' })
+  vote(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Body() { options }: VoteDto,
+  ) {
+    return this.chat.vote(me, id, options);
+  }
+
+  @Post('messages/:id/close')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'End a poll (whoever made it, or admins)' })
+  closePoll(@Me() me: string, @Param() { id }: MessageIdDto) {
+    return this.chat.closePoll(me, id);
+  }
+
+  @Post('messages/:id/forward')
+  @ApiOperation({ summary: 'Send a copy of a message to another chat' })
+  forward(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Body() { room, clientId }: ForwardDto,
+  ) {
+    return this.chat.forward(me, id, room, clientId);
   }
 
   @Put('messages/:id/pin')
