@@ -23,7 +23,12 @@ import { UsersModule } from './users/users.module';
         runtimeAdapters: { os },
       }),
     }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    ThrottlerModule.forRootAsync({
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) => [
+        { ttl: 60_000, limit: config.requestsPerMinute },
+      ],
+    }),
     ImagesModule,
     UsersModule,
     AuthModule,

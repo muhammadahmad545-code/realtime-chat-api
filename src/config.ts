@@ -13,6 +13,8 @@ export interface AppConfig {
   trustProxy: number;
   /** Sign-in and sign-up attempts allowed per address, every 15 minutes. */
   authAttempts: number;
+  /** Requests allowed per address and endpoint, every minute. */
+  requestsPerMinute: number;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
@@ -61,5 +63,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       .filter(Boolean),
     trustProxy: wholeNumber(env, 'TRUST_PROXY', 0, 0),
     authAttempts: loadAuthAttempts(env),
+    requestsPerMinute: wholeNumber(env, 'REQUESTS_PER_MINUTE', 300, 1),
   };
 }

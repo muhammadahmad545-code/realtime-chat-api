@@ -27,6 +27,7 @@ export async function startApp(env: Record<string, string> = {}) {
     NODE_ENV: 'test',
     JWT_SECRET,
     AUTH_ATTEMPTS: '1000',
+    REQUESTS_PER_MINUTE: '1000',
     CLIENT_URL: 'http://localhost:3001',
     ...env,
   });

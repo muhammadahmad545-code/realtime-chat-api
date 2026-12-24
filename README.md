@@ -1,10 +1,10 @@
 # Realtime Chat API
 
-[![CI](https://github.com/muhammadahmad545-code/nest-chat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadahmad545-code/nest-chat-api/actions/workflows/ci.yml)
+[![CI](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml)
 
 The server of a real-time group chat: accounts, rooms, live messages, pictures, typing and "seen". Built with NestJS, Socket.IO and MongoDB.
 
-The website that uses it is [nest-chat-ui](https://github.com/muhammadahmad545-code/nest-chat-ui), where you can also see screenshots.
+The website that uses it is [realtime-chat-ui](https://github.com/muhammadahmad545-code/realtime-chat-ui), where you can also see screenshots.
 
 ## Run it
 
@@ -95,7 +95,7 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 
 ## Settings
 
-All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_SECRET`, `SESSION_HOURS`, `CLIENT_URL`, `TRUST_PROXY`, `AUTH_ATTEMPTS`.
+All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_SECRET`, `SESSION_HOURS`, `CLIENT_URL`, `TRUST_PROXY`, `AUTH_ATTEMPTS`, `REQUESTS_PER_MINUTE`.
 
 ## Tests
 

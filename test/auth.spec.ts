@@ -160,7 +160,7 @@ describe('accounts', () => {
 describe('site protection', () => {
   let t: TestApp;
   beforeAll(async () => {
-    t = await startApp({ AUTH_ATTEMPTS: '3' });
+    t = await startApp({ AUTH_ATTEMPTS: '3', REQUESTS_PER_MINUTE: '5' });
   });
   afterAll(() => t.stop());
 
@@ -174,6 +174,14 @@ describe('site protection', () => {
       statuses.push(res.status);
     }
     expect(statuses).toEqual([401, 401, 401, 429]);
+  });
+
+  it('limits how often one address can ask for anything', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      statuses.push((await t.http().get('/rooms')).status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
   });
 
   it('only allows the chat website to call it from a browser', async () => {
