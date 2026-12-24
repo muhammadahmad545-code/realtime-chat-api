@@ -95,6 +95,10 @@ export class Message {
   @Prop({ type: [String], default: undefined })
   mentions?: string[];
 
+  /** Written for everyone in the room, with @everyone. */
+  @Prop()
+  everyone?: boolean;
+
   @Prop({
     type: [SchemaFactory.createForClass(Reaction)],
     default: undefined,
@@ -114,6 +118,10 @@ export class Message {
   @Prop({ type: Date })
   pinnedAt?: Date;
 
+  /** In rooms where messages disappear: when this one does. */
+  @Prop({ type: Date })
+  expiresAt?: Date;
+
   createdAt: Date;
 }
 
@@ -125,6 +133,8 @@ MessageSchema.index(
   { sender: 1, clientId: 1 },
   { unique: true, partialFilterExpression: { clientId: { $exists: true } } },
 );
+// Not an index that deletes by itself: pictures and open pages must follow.
+MessageSchema.index({ expiresAt: 1 }, { sparse: true });
 MessageSchema.index(
   { room: 1, pinnedAt: -1 },
   { partialFilterExpression: { pinnedAt: { $exists: true } } },

@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -14,7 +15,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { ChatService } from '../chat/chat.service';
-import { SearchMessagesDto } from '../chat/dto/chat.dto';
+import { SearchMessagesDto, SharedDto } from '../chat/dto/chat.dto';
 import { SearchLimit } from '../common/rate-limiter';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SearchDto } from '../users/users.dto';
@@ -29,6 +30,7 @@ import {
   RoomDto,
   RoomMemberDto,
   RoomReportDto,
+  TimerDto,
   UsernameDto,
 } from './rooms.dto';
 import { RoomsService } from './rooms.service';
@@ -135,6 +137,34 @@ export class RoomsController {
     return this.members.changeMine(room, me, dto);
   }
 
+  @Post('rooms/:room/read')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Mark everything in it as read' })
+  read(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.chat.readAll(me, room);
+  }
+
+  @Post('rooms/:room/unread')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Mark it as unread, to come back to it' })
+  unread(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.chat.markUnread(me, room);
+  }
+
+  @Put('rooms/:room/timer')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Let new messages disappear after some time',
+    description: 'For admins, or either person in a direct conversation.',
+  })
+  setTimer(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Body() { hours }: TimerDto,
+  ) {
+    return this.rooms.setTimer(me, room, hours);
+  }
+
   @Patch('rooms/:room/members/:username')
   @ApiOperation({ summary: 'Change a role (owner) or mute someone (admins)' })
   changeMember(
@@ -226,6 +256,23 @@ export class RoomsController {
   ) {
     this.searches.check(me);
     return this.chat.search(me, room, q);
+  }
+
+  @Get('search')
+  @ApiOperation({ summary: 'Find messages by text in all your chats' })
+  searchAll(@Me() me: string, @Query() { q }: SearchMessagesDto) {
+    this.searches.check(me);
+    return this.chat.searchAll(me, q);
+  }
+
+  @Get('rooms/:room/shared')
+  @ApiOperation({ summary: 'Pictures, recordings or links, newest first' })
+  shared(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Query() { kind, before }: SharedDto,
+  ) {
+    return this.chat.shared(me, room, kind, before);
   }
 
   @Get('rooms/:room/reports')

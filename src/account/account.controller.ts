@@ -27,6 +27,7 @@ import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
 import { ChatService } from '../chat/chat.service';
 import { SearchLimit } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
+import { LaterService } from '../later/later.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MembersService } from '../rooms/members.service';
@@ -53,6 +54,7 @@ export class AccountController {
     private readonly notifications: NotificationsService,
     private readonly live: LiveService,
     private readonly direct: DirectService,
+    private readonly later: LaterService,
   ) {}
 
   @Get()
@@ -139,6 +141,7 @@ export class AccountController {
     await this.auth.confirm(user, password);
     const { username } = user;
     await this.auth.endSessions(user.id);
+    await this.later.forgetPerson(username);
     await this.rooms.forgetPerson(username);
     await this.chat.forgetPerson(username);
     await this.notifications.forgetPerson(username);

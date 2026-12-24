@@ -15,6 +15,7 @@ import { containsText, isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
+import { LaterService } from '../later/later.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SavedService } from '../saved/saved.service';
@@ -51,6 +52,8 @@ export interface RoomInfo {
   capacity: number;
   memberCount: number;
   createdAt: string;
+  /** New messages disappear after this many hours. 0 keeps them. */
+  keepHours: number;
   /** The other person, when this is a direct conversation. */
   person: PublicUser | null;
 }
@@ -63,6 +66,8 @@ export interface RoomSummary extends RoomInfo {
   online: number;
   lastMessage: MessageView | null;
   unread: number;
+  /** Marked as unread by hand. */
+  marked: boolean;
   /** How many of the unread messages name you. */
   mentions: number;
 }
@@ -78,6 +83,7 @@ const toInfo = (
   capacity: room.capacity,
   memberCount: room.memberCount,
   createdAt: room.createdAt.toISOString(),
+  keepHours: room.keepHours,
   person,
 });
 
@@ -103,6 +109,7 @@ export class RoomsService implements OnModuleInit {
     private readonly notifications: NotificationsService,
     private readonly images: ImagesService,
     private readonly saved: SavedService,
+    private readonly later: LaterService,
     private readonly live: LiveService,
   ) {}
 
@@ -147,9 +154,7 @@ export class RoomsService implements OnModuleInit {
     const rooms = found.filter((room) => isShown(room, byRoom.get(room.name)!));
     const [people, last] = await Promise.all([
       this.direct.peopleIn(rooms, username),
-      this.messages.find({
-        _id: { $in: rooms.flatMap((room) => room.lastMessageId ?? []) },
-      }),
+      this.lastIn(rooms),
     ]);
     const lastByRoom = new Map(
       (await this.views.present(last)).map((view) => [view.room, view]),
@@ -163,6 +168,7 @@ export class RoomsService implements OnModuleInit {
           role: member.role,
           notify: member.notify,
           top: !!member.top,
+          marked: !!member.markedUnread,
           mutedUntil: mutedUntil(member)?.toISOString() ?? null,
           online: this.live.presence.count(room.name),
           lastMessage: lastByRoom.get(room.name) ?? null,
@@ -176,6 +182,24 @@ export class RoomsService implements OnModuleInit {
       (a, b) =>
         Number(b.top) - Number(a.top) || active(b).localeCompare(active(a)),
     );
+  }
+
+  /** The newest message of each room. */
+  private async lastIn(rooms: RoomDocument[]) {
+    const known = rooms.filter((room) => room.lastMessageId);
+    const found = await this.messages.find({
+      _id: { $in: known.map((room) => room.lastMessageId!) },
+    });
+    // Where the newest one disappeared, the one before it takes its place.
+    const there = new Set(found.map((message) => message.room));
+    const older = await Promise.all(
+      known
+        .filter((room) => !there.has(room.name))
+        .map(({ name }) =>
+          this.messages.findOne({ room: name }).sort({ _id: -1 }),
+        ),
+    );
+    return [...found, ...older.flatMap((message) => message ?? [])];
   }
 
   private async unread(
@@ -196,7 +220,9 @@ export class RoomsService implements OnModuleInit {
     const unread = await count({});
     return {
       unread,
-      mentions: unread ? await count({ mentions: username }) : 0,
+      mentions: unread
+        ? await count({ $or: [{ mentions: username }, { everyone: true }] })
+        : 0,
     };
   }
 
@@ -268,6 +294,14 @@ export class RoomsService implements OnModuleInit {
     this.live.toMembers(name, 'room:update', info);
     this.live.publicRoomsChanged();
     return info;
+  }
+
+  /** Only for messages from now on: nobody loses what was written before. */
+  async setTimer(username: string, name: string, keepHours: number) {
+    if (isDirect(name)) await this.members.needVoice(name, username);
+    else await this.members.need(name, username, 'admin');
+    await this.rooms.updateOne({ name }, { $set: { keepHours } });
+    this.live.toMembers(name, 'room:update', { name, keepHours });
   }
 
   /** What the page behind an invitation link shows. */
@@ -380,6 +414,7 @@ export class RoomsService implements OnModuleInit {
       this.reports.deleteMany({ room: name }),
       this.notifications.forgetRoom(name),
       this.saved.forgetRoom(name),
+      this.later.forgetRoom(name),
     ]);
     this.live.publicRoomsChanged();
   }

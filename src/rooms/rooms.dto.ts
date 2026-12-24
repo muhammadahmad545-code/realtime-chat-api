@@ -15,7 +15,7 @@ import {
 } from 'class-validator';
 import { IsEmoji } from '../common/emoji';
 import { Trim } from '../users/users.dto';
-import { MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
+import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
 
 export const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /** A room, or a conversation between two people. */
@@ -121,6 +121,12 @@ export class MyRoomDto {
   @IsOptional()
   @IsBoolean()
   top?: boolean;
+}
+
+export class TimerDto {
+  @ApiProperty({ enum: KEEP_HOURS, description: '0 keeps messages for good' })
+  @IsIn(KEEP_HOURS)
+  hours: number;
 }
 
 export class InviteCodeDto {

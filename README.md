@@ -27,9 +27,12 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 - **Direct messages**: a conversation between two people, without a room. It can be hidden, and people can be blocked.
 - **Messages**: text, pictures and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
 - **Polls**: one or several answers, votes can be changed, and whoever made a poll or an admin can end it.
-- **For yourself**: save messages to a private list, and keep chats at the top.
+- **Send later**: a message goes out at the time you choose, also when you are offline then.
+- **Disappearing messages**: a room or conversation can delete new messages for everyone after a day, a week or 30 days.
+- **Find things**: search all your chats at once, or list the pictures, recordings and links of one.
+- **For yourself**: save messages to a private list, keep chats at the top, and mark them as unread.
 - **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
-- **Notifications**: mentions, answers, invitations and reports, with a setting per room.
+- **Notifications**: mentions (also of `@everyone`), answers, invitations and reports, with a setting per room.
 - **Moderation**: mute, remove or ban people, delete messages, handle reports.
 
 ## Who may do what
@@ -38,11 +41,11 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 |---|---|---|---|
 | Read, write, react, vote, report | yes | yes | yes |
 | Invite people | public rooms | yes | yes |
-| Description, emoji, pins, invitation link, reports | | yes | yes |
+| Description, emoji, pins, invitation link, reports, `@everyone`, disappearing messages | | yes | yes |
 | Mute, remove, ban, delete messages, end polls | | members | everyone |
 | Roles, private or public, size, hand over, delete | | | yes |
 
-In a direct conversation both people are members: each can pin messages, change their own, and block the other. A blocked person cannot send direct messages or invitations.
+In a direct conversation both people are members: each can pin messages, change their own, choose whether new ones disappear, and block the other. A blocked person cannot send direct messages or invitations.
 
 The rules are in one place, [members.service.ts](src/rooms/members.service.ts), and are checked again on every request. The website only hides the buttons.
 
@@ -62,6 +65,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 | Only people who are looking at the public rooms hear about changes there, at most every three seconds | The list stays current without sending every change to everyone |
 | A vote replaces the earlier one in a single database step | Two quick clicks can never leave two votes |
 | Forwarding copies the picture or recording, and says nothing about where it is from | Deleting one message leaves the other, and private rooms stay private |
+| A message for later gets its `clientId` when it is written, and passes all the checks of a normal message when it is sent | It is never sent twice, even after a crash, and never to a room you have left |
+| Times are kept in the database and checked every three seconds | Nothing is forgotten when the server restarts |
 | Recordings can be fetched in parts (HTTP ranges) | Safari does not play sound without it |
 | Room updates only go to that room's members | Less traffic, and private rooms stay private |
 | Pictures and recordings are stored in MongoDB | Free hosts wipe the disk on every restart |
@@ -81,6 +86,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 ### Limits to know about
 
 - Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as the Redis adapter for Socket.IO.
+- Messages for later and disappearing messages need a running server. If a free host puts it to sleep, they are sent or deleted as soon as it wakes up.
+- Disappearing messages are gone from the database, but nobody can take back a screenshot or a forwarded copy.
 - Links to pictures and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
 - Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
 - Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
@@ -97,11 +104,12 @@ Send the token as `Authorization: Bearer <token>`. Try every endpoint in the doc
 |---|---|
 | Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me` · `GET, DELETE /auth/sessions` |
 | People | `GET /users?q=` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete` |
-| Rooms | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` |
+| Rooms | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread` · `PUT /rooms/:room/timer` |
 | Direct messages | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username` |
 | Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
 | Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
-| Messages | `POST /chat/send`, `/chat/images`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `reports` |
+| Messages | `POST /chat/send`, `/chat/images`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `shared?kind=&before=`, `reports` · `GET /search?q=` |
+| Messages for later | `GET, POST /later` · `PATCH, DELETE /later/:id` · `POST /later/:id/send` |
 | Saved messages | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id` |
 | Other | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health` |
 
@@ -125,10 +133,11 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 |---|---|---|
 | `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
 | `message:update` | A message was edited, deleted, pinned, or got a reaction or a vote | People who have it open; edits and deletions go to all members |
+| `messages:gone` | Messages disappeared by themselves | All members |
 | `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
 | `profile` | Someone changed their name, picture or status | People who share a room with them |
 | `discover` | Public rooms were added, changed or removed | People who sent `browse` |
-| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved` | Something changed for you | You, on all your devices |
+| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `later` | Something changed for you | You, on all your devices |
 
 ## Settings
 

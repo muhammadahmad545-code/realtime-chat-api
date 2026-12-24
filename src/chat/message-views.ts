@@ -37,6 +37,8 @@ export interface MessageView {
   forwarded: boolean;
   replyTo: Quote | null;
   mentions: string[];
+  /** Everyone in the room was called with @everyone. */
+  everyone: boolean;
   /** In the order they were first used. */
   reactions: { emoji: string; users: string[] }[];
   clientId: string | null;
@@ -44,6 +46,8 @@ export interface MessageView {
   editedAt: string | null;
   deleted: boolean;
   pinned: boolean;
+  /** When it disappears by itself. */
+  expiresAt: string | null;
 }
 
 /** Turns stored messages into what the app gets, with everyone's current name and picture. */
@@ -98,12 +102,14 @@ export class MessageViews {
             }
           : null,
         mentions: message.mentions ?? [],
+        everyone: !!message.everyone,
         reactions: group(message),
         clientId: message.clientId ?? null,
         createdAt: message.createdAt.toISOString(),
         editedAt: message.editedAt?.toISOString() ?? null,
         deleted: !!message.deletedAt,
         pinned: !!message.pinnedAt,
+        expiresAt: message.expiresAt?.toISOString() ?? null,
       };
     });
   }

@@ -1,0 +1,56 @@
+import {
+  BeforeApplicationShutdown,
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
+import { ChatService } from '../chat/chat.service';
+import { LaterService } from './later.service';
+
+const EVERY_MS = 3000;
+
+/**
+ * Does what has to happen at a certain time. The times are in the database, so nothing is
+ * forgotten while the server is off: it catches up as soon as it runs again.
+ */
+@Injectable()
+export class ClockService
+  implements OnApplicationBootstrap, BeforeApplicationShutdown
+{
+  private readonly logger = new Logger(ClockService.name);
+  private timer?: NodeJS.Timeout;
+  private running?: Promise<void>;
+
+  constructor(
+    private readonly later: LaterService,
+    private readonly chat: ChatService,
+  ) {}
+
+  onApplicationBootstrap() {
+    this.timer = setInterval(() => void this.tick(), EVERY_MS).unref();
+  }
+
+  async beforeApplicationShutdown() {
+    clearInterval(this.timer);
+    await this.running;
+  }
+
+  /** Never two at the same time, even when one takes long. */
+  tick(): Promise<void> {
+    this.running ??= this.work().finally(() => (this.running = undefined));
+    return this.running;
+  }
+
+  private async work() {
+    for (const job of [
+      () => this.later.sendDue(),
+      () => this.chat.removeExpired(),
+    ]) {
+      try {
+        await job();
+      } catch (error) {
+        this.logger.error(error);
+      }
+    }
+  }
+}

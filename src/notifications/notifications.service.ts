@@ -112,8 +112,8 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /** The text must not stay readable after a message is gone. */
-  async forgetMessage(messageId: Types.ObjectId) {
-    await this.forget({ messageId, type: { $ne: 'report' } });
+  async forgetMessages(ids: Types.ObjectId[]) {
+    await this.forget({ messageId: { $in: ids }, type: { $ne: 'report' } });
   }
 
   async forgetRoom(room: string, username?: string) {

@@ -5,6 +5,7 @@ import {
   ArrayUnique,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsMongoId,
   IsOptional,
@@ -176,6 +177,20 @@ export class SearchMessagesDto {
   @IsString()
   @Length(2, 60, { message: 'Search for 2 to 60 characters' })
   q: string;
+}
+
+export const SHARED = ['pictures', 'recordings', 'links'] as const;
+export type Shared = (typeof SHARED)[number];
+
+export class SharedDto {
+  @ApiProperty({ enum: SHARED })
+  @IsIn(SHARED)
+  kind: Shared;
+
+  @ApiProperty({ required: false, description: 'Id of the oldest you have' })
+  @IsOptional()
+  @IsMongoId()
+  before?: string;
 }
 
 export class TypingDto extends RoomDto {

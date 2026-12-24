@@ -147,12 +147,7 @@ export class ChatGateway
   seen(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
     return this.handle(socket, SeenDto, body, async ({ room, messageId }) => {
       this.mustBeOpen(socket, room);
-      const { username } = socket.data;
-      if (await this.chat.markSeen(username, room, messageId)) {
-        this.live.toViewers(room, 'seen', { room, username, messageId });
-        // Clears the unread count on their other devices.
-        this.live.toUser(username, 'read', { room });
-      }
+      await this.chat.markSeen(socket.data.username, room, messageId);
       return {};
     });
   }

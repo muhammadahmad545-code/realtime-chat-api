@@ -12,6 +12,10 @@ import {
 } from '../notifications/notification.schema';
 import { NotificationsController } from '../notifications/notifications.controller';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ClockService } from '../later/clock.service';
+import { LaterController } from '../later/later.controller';
+import { Later, LaterSchema } from '../later/later.schema';
+import { LaterService } from '../later/later.service';
 import { MembersService } from '../rooms/members.service';
 import { RoomsController } from '../rooms/rooms.controller';
 import {
@@ -46,6 +50,7 @@ import { MessageViews } from './message-views';
       { name: Report.name, schema: ReportSchema },
       { name: Notification.name, schema: NotificationSchema },
       { name: Saved.name, schema: SavedSchema },
+      { name: Later.name, schema: LaterSchema },
     ]),
     AuthModule,
     ImagesModule,
@@ -58,6 +63,7 @@ import { MessageViews } from './message-views';
     AccountController,
     DirectController,
     SavedController,
+    LaterController,
   ],
   providers: [
     MessageViews,
@@ -67,6 +73,8 @@ import { MessageViews } from './message-views';
     ChatService,
     NotificationsService,
     SavedService,
+    LaterService,
+    ClockService,
     ChatGateway,
   ],
 })

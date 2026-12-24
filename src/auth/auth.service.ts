@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -72,6 +73,10 @@ export class AuthService implements OnModuleInit {
 
   async register(dto: RegisterDto, avatar?: Buffer, userAgent?: string) {
     this.mustBeStrong(dto.password, dto.username);
+    // In a message, @everyone means everybody in the room.
+    if (dto.username.toLowerCase() === 'everyone') {
+      throw new ConflictException('That username is already taken');
+    }
     if (avatar) this.images.checkType(avatar);
 
     const recoveryCode = newRecoveryCode();

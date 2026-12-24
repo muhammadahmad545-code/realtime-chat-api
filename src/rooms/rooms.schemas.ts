@@ -13,6 +13,9 @@ export const rank = (role: Role) => ROLES.indexOf(role);
 export const NOTIFY = ['all', 'mentions', 'off'] as const;
 export type Notify = (typeof NOTIFY)[number];
 
+/** Hours after which messages may disappear: never, a day, a week or 30 days. */
+export const KEEP_HOURS = [0, 24, 7 * 24, 30 * 24];
+
 /** Names of conversations between two people. Rooms people make cannot have a dot. */
 export const DIRECT_PREFIX = 'dm.';
 export const isDirect = (room: string) => room.startsWith(DIRECT_PREFIX);
@@ -39,6 +42,10 @@ export class Room {
   /** Kept here so that a room can never go over its limit, even when many join at once. */
   @Prop({ default: 0 })
   memberCount: number;
+
+  /** New messages disappear after this many hours. 0 keeps them. */
+  @Prop({ default: 0 })
+  keepHours: number;
 
   /** The secret part of the invitation link. Left out of every query unless asked for. */
   @Prop({ select: false })
@@ -82,6 +89,10 @@ export class Member {
   /** Stays above the other chats on this person's list. */
   @Prop()
   top?: boolean;
+
+  /** They want to come back to it, although they have read everything. */
+  @Prop()
+  markedUnread?: boolean;
 
   /** May read but not write until then. */
   @Prop({ type: Date })

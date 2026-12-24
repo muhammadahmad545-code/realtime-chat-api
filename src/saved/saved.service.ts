@@ -92,8 +92,8 @@ export class SavedService implements OnModuleInit {
     this.live.toUser(username, 'saved', { id, saved: false });
   }
 
-  async forgetMessage(messageId: Types.ObjectId) {
-    await this.saved.deleteMany({ messageId });
+  async forgetMessages(ids: Types.ObjectId[]) {
+    await this.saved.deleteMany({ messageId: { $in: ids } });
   }
 
   async forgetRoom(room: string) {
