@@ -106,11 +106,12 @@ describe('rooms', () => {
           r.name,
           r.lastMessage.content,
           r.online,
+          r.opened,
           r.unread,
         ]),
       ).toEqual([
-        ['other', 'newest', 0, 0],
-        ['general', 'mine', 1, 1],
+        ['other', 'newest', 0, false, 0],
+        ['general', 'mine', 1, true, 1],
       ]);
     });
 

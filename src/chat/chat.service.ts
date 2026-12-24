@@ -26,6 +26,8 @@ export interface MessageView {
 export interface RoomView {
   name: string;
   lastMessage: MessageView;
+  /** Have you read anything here before? Only then are messages counted as unread. */
+  opened: boolean;
   unread: number;
 }
 
@@ -129,7 +131,6 @@ export class ChatService implements OnModuleInit {
       rooms.map(async ({ name, lastMessageId }) => {
         const lastMessage = lastByRoom.get(name);
         const mark = readUpTo.get(name);
-        // A room you never opened has nothing "unread" for you.
         const upToDate = !mark || mark.equals(lastMessageId);
         const unread = upToDate
           ? 0
@@ -140,7 +141,7 @@ export class ChatService implements OnModuleInit {
                 sender: { $ne: username },
               })
               .limit(UNREAD_LIMIT);
-        return lastMessage && { name, lastMessage, unread };
+        return lastMessage && { name, lastMessage, opened: !!mark, unread };
       }),
     );
     return views.filter((view) => view !== undefined);
