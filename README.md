@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml)
 
-The server of a real-time group chat: accounts, public and private rooms, roles, live messages with replies and reactions, notifications and moderation. Built with NestJS, Socket.IO and MongoDB.
+The server of a real-time chat: accounts, public and private rooms, direct messages, roles, live messages with replies and reactions, notifications and moderation. Built with NestJS, Socket.IO and MongoDB.
 
 The website that uses it is [realtime-chat-ui](https://github.com/muhammadahmad545-code/realtime-chat-ui), where you can also see screenshots.
 
@@ -24,6 +24,7 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 - **Accounts**: sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
 - **Profiles**: picture, display name, status and a short description.
 - **Rooms**: public rooms anyone can find and join, or private rooms with an invitation link or personal invitation. Each has an owner, admins, a description, an emoji and a limit on the number of people.
+- **Direct messages**: a conversation between two people, without a room. It can be hidden, and people can be blocked.
 - **Messages**: text and pictures, answers, reactions, editing, deleting, pinning and search. History comes 50 at a time.
 - **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
 - **Notifications**: mentions, answers, invitations and reports, with a setting per room.
@@ -39,6 +40,8 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 | Mute, remove, ban, delete messages | | members | everyone |
 | Roles, private or public, size, hand over, delete | | | yes |
 
+In a direct conversation both people are members: each can pin messages, change their own, and block the other. A blocked person cannot send direct messages or invitations.
+
 The rules are in one place, [members.service.ts](src/rooms/members.service.ts), and are checked again on every request. The website only hides the buttons.
 
 ## How it works
@@ -53,6 +56,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 | A private room gives the same answer as a room that does not exist | Outsiders cannot find out which private rooms there are |
 | "Seen" is one read position per person and room | Marking 500 messages as read is one small write, and unread counts come from the same record |
 | People are counted by connection | Closing one of two tabs does not show you as offline |
+| A direct conversation is stored as a private room for two without an owner | Messages, read marks, search and live events work the same, and every permission check applies |
+| Only people who are looking at the public rooms hear about changes there, at most every three seconds | The list stays current without sending every change to everyone |
 | Room updates only go to that room's members | Less traffic, and private rooms stay private |
 | Pictures are stored in MongoDB | Free hosts wipe the disk on every restart |
 
@@ -74,7 +79,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - Picture links work for anyone who has the link. The addresses are random and cannot be guessed.
 - Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
 - Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
-- Reports go to the people who run the room. There is no moderator above all rooms.
+- Messages are not end-to-end encrypted: whoever runs the server and its database could read them.
+- Reports go to the people who run the room, but not to the person the report is about, unless nobody else runs the room. There is no moderator above all rooms, and direct messages can only be blocked, not reported.
 - There are no voice calls. For groups they need a media server (SFU) and a TURN relay, which cost money to run reliably.
 - There are no link previews. Fetching any address a user types is a security risk that needs its own protected service.
 
@@ -87,6 +93,7 @@ Send the token as `Authorization: Bearer <token>`. Try every endpoint in the doc
 | Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me` · `GET, DELETE /auth/sessions` |
 | People | `GET /users?q=` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete` |
 | Rooms | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` |
+| Direct messages | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username` |
 | Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
 | Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
 | Messages | `POST /chat/send`, `/chat/images` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report` · `PUT /chat/messages/:id/pin` · `GET /rooms/:room/pins`, `search?q=`, `reports` |
@@ -106,6 +113,7 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 | `message` | `room`, `content`, `imageId?`, `replyTo?`, `clientId?` | Answers with the saved `message` |
 | `typing` | `room`, `typing` | |
 | `seen` | `room`, `messageId` | You have read up to this message |
+| `browse` | `on` | Start or stop hearing about changes to the public rooms |
 
 | You receive | When | Who gets it |
 |---|---|---|
@@ -113,7 +121,8 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 | `message:update` | A message was edited, deleted, pinned or got a reaction | People who have it open; edits and deletions go to all members |
 | `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
 | `profile` | Someone changed their name, picture or status | People who share a room with them |
-| `notification`, `notifications`, `rooms`, `read`, `removed` | Something changed for you | You, on all your devices |
+| `discover` | Public rooms were added, changed or removed | People who sent `browse` |
+| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked` | Something changed for you | You, on all your devices |
 
 ## Settings
 

@@ -18,10 +18,10 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { LimitAttempts } from '../auth/auth.controller';
 import { ConfirmDto } from '../auth/auth.dto';
-import { AuthGuard, CurrentUser } from '../auth/auth.guard';
+import { AuthGuard, CurrentUser, Me } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
 import {
   LimitUploads,
@@ -30,6 +30,8 @@ import {
   PictureUpload,
 } from '../chat/chat.controller';
 import { ChatService } from '../chat/chat.service';
+import { SearchLimit } from '../common/rate-limiter';
+import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MembersService } from '../rooms/members.service';
@@ -45,6 +47,8 @@ import { toProfile, UsersService } from '../users/users.service';
 @Controller('users')
 @UseGuards(ThrottlerGuard, AuthGuard)
 export class AccountController {
+  private readonly searches = new SearchLimit();
+
   constructor(
     private readonly users: UsersService,
     private readonly auth: AuthService,
@@ -53,19 +57,49 @@ export class AccountController {
     private readonly chat: ChatService,
     private readonly notifications: NotificationsService,
     private readonly live: LiveService,
+    private readonly direct: DirectService,
   ) {}
 
   @Get()
-  @Throttle({ default: { ttl: 60_000, limit: 60 } })
   @ApiOperation({ summary: 'Find people by name' })
-  search(@Query() { q }: SearchDto) {
+  search(@Me() me: string, @Query() { q }: SearchDto) {
+    this.searches.check(me);
     return this.users.search(q ?? '');
   }
 
   @Get(':username')
   @ApiOperation({ summary: 'Someone’s profile' })
-  async profile(@Param() { username }: UsernameDto) {
-    return toProfile(await this.users.byUsername(username));
+  async profile(@Me() me: string, @Param() { username }: UsernameDto) {
+    const user = await this.users.byUsername(username);
+    return {
+      ...toProfile(user),
+      blocked: await this.direct.isBlocked(me, user.username),
+    };
+  }
+
+  @Get('me/blocked')
+  @ApiOperation({ summary: 'People you blocked' })
+  blocked(@Me() me: string) {
+    return this.direct.blockedBy(me);
+  }
+
+  @Put('me/blocked/:username')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Block someone',
+    description:
+      'Neither of you can send the other direct messages, and they cannot invite you.',
+  })
+  async block(@Me() me: string, @Param() { username }: UsernameDto) {
+    const blocked = await this.direct.block(me, username);
+    await this.notifications.forgetInvitesFrom(blocked, me);
+  }
+
+  @Delete('me/blocked/:username')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Unblock someone' })
+  unblock(@Me() me: string, @Param() { username }: UsernameDto) {
+    return this.direct.unblock(me, username);
   }
 
   @Patch('me')

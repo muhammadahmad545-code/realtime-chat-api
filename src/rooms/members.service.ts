@@ -13,12 +13,15 @@ import { randomBytes } from 'crypto';
 import { Model } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
+import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PublicUser, UsersService } from '../users/users.service';
 import { ChangeMemberDto } from './rooms.dto';
 import {
   Ban,
+  DIRECT_PREFIX,
+  isDirect,
   MAX_MEMBERS,
   Member,
   MemberDocument,
@@ -39,6 +42,15 @@ export interface MemberView {
   online: boolean;
 }
 
+/** Someone reported for their own message only sees it when nobody else is there to help. */
+export const mayHandle = (
+  username: string,
+  report: { author: string; from: string },
+  staff: string[],
+) =>
+  username !== report.author ||
+  !staff.some((name) => name !== username && name !== report.from);
+
 export const mutedUntil = (member: Member) =>
   member.mutedUntil && member.mutedUntil.getTime() > Date.now()
     ? member.mutedUntil
@@ -54,6 +66,7 @@ export class MembersService implements OnModuleInit {
     @InjectModel(Member.name) private readonly members: Model<Member>,
     @InjectModel(Ban.name) private readonly bans: Model<Ban>,
     private readonly users: UsersService,
+    private readonly direct: DirectService,
     private readonly notifications: NotificationsService,
     private readonly live: LiveService,
   ) {}
@@ -95,6 +108,7 @@ export class MembersService implements OnModuleInit {
     if (mutedUntil(member)) {
       throw new ForbiddenException('You are muted in this room for now');
     }
+    if (isDirect(room)) await this.direct.needOpen(room, username);
     return member;
   }
 
@@ -133,7 +147,11 @@ export class MembersService implements OnModuleInit {
     if (await this.bans.exists({ room: name, username })) {
       throw new ForbiddenException('You were removed from this room');
     }
-    const joined = await this.members.countDocuments({ username });
+    const joined = await this.members.countDocuments({
+      username,
+      // Otherwise strangers could use up the places by writing to someone.
+      room: { $not: new RegExp(`^\\${DIRECT_PREFIX}`) },
+    });
     if (joined >= MAX_ROOMS_PER_PERSON) {
       throw new ConflictException('You are in too many rooms. Leave one first');
     }
@@ -162,6 +180,7 @@ export class MembersService implements OnModuleInit {
       });
       await this.notifications.removeInvite(username, name);
       await this.welcome(member);
+      this.live.publicRoomsChanged();
       return member;
     } catch (error) {
       await this.rooms.updateOne({ name }, { $inc: { memberCount: -1 } });
@@ -172,6 +191,9 @@ export class MembersService implements OnModuleInit {
 
   async leave(room: string, username: string) {
     const member = await this.need(room, username);
+    if (isDirect(room)) {
+      throw new BadRequestException('You can hide this conversation instead');
+    }
     if (member.role === 'owner') {
       throw new BadRequestException(
         'You own this room. Make someone else the owner first, or delete it',
@@ -297,6 +319,9 @@ export class MembersService implements OnModuleInit {
         'They are not allowed back in. Allow them again in the room settings first',
       );
     }
+    if (await this.direct.isBlocked(username, actor)) {
+      throw new ForbiddenException('They do not accept invitations from you');
+    }
     await this.notifications.invite(username, room, actor);
   }
 
@@ -344,6 +369,7 @@ export class MembersService implements OnModuleInit {
     await this.notifications.forgetRoom(room, username);
     this.live.toViewers(room, 'member:left', { room, username });
     await this.live.drop(username, room, reason);
+    this.live.publicRoomsChanged();
   }
 
   /** Shows a new member to the others and starts their live updates. */

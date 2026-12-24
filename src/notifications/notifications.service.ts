@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, QueryFilter, Types } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
 import { LiveService } from '../live/live.service';
 import { PublicUser, UsersService } from '../users/users.service';
@@ -113,19 +113,27 @@ export class NotificationsService implements OnModuleInit {
 
   /** The text must not stay readable after a message is gone. */
   async forgetMessage(messageId: Types.ObjectId) {
-    await this.notifications.deleteMany({ messageId, type: { $ne: 'report' } });
+    await this.forget({ messageId, type: { $ne: 'report' } });
   }
 
   async forgetRoom(room: string, username?: string) {
-    await this.notifications.deleteMany(
-      username ? { room, to: username } : { room },
-    );
+    await this.forget(username ? { room, to: username } : { room });
   }
 
   async forgetPerson(username: string) {
-    await this.notifications.deleteMany({
-      $or: [{ to: username }, { from: username }],
-    });
+    await this.forget({ $or: [{ to: username }, { from: username }] });
+  }
+
+  async forgetInvitesFrom(from: string, to: string) {
+    await this.forget({ from, to, type: 'invite' });
+  }
+
+  /** An open inbox must not go on showing what is gone. */
+  private async forget(filter: QueryFilter<Notification>) {
+    const people = await this.notifications.distinct('to', filter);
+    if (!people.length) return;
+    await this.notifications.deleteMany(filter);
+    people.forEach((to) => this.live.toUser(to, 'notifications'));
   }
 
   private async present(

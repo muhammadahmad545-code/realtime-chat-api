@@ -22,12 +22,17 @@ const viewers = (room: string) => `room:${room}`;
 const members = (room: string) => `members:${room}`;
 const user = (username: string) => `user:${username}`;
 const session = (id: string) => `session:${id}`;
+/** People looking at the list of public rooms. */
+const BROWSING = 'browsing';
+const BROWSING_EVERY_MS = 3000;
 
 /** The one place that sends live events and decides which connections get them. */
 @Injectable()
 export class LiveService {
   readonly presence = new Presence();
   private server: Server;
+  private browsingTimer?: NodeJS.Timeout;
+  private browsingSentAt = 0;
 
   start(server: Server) {
     this.server = server;
@@ -107,6 +112,25 @@ export class LiveService {
     this.toMembers(room, 'removed', { room, reason: 'deleted' });
     this.presence.closeRoom(room);
     await this.cut(members(room), room);
+  }
+
+  async browse(socket: ChatSocket, on: boolean) {
+    if (on) await socket.join(BROWSING);
+    else await socket.leave(BROWSING);
+  }
+
+  /** Public rooms changed. Many changes in a short time are told as one. */
+  publicRoomsChanged() {
+    if (this.browsingTimer) return;
+    const wait = this.browsingSentAt + BROWSING_EVERY_MS - Date.now();
+    this.browsingTimer = setTimeout(
+      () => {
+        this.browsingTimer = undefined;
+        this.browsingSentAt = Date.now();
+        this.server.to(BROWSING).emit('discover');
+      },
+      Math.max(wait, 50),
+    ).unref();
   }
 
   endSession(id: string) {

@@ -13,6 +13,10 @@ export const rank = (role: Role) => ROLES.indexOf(role);
 export const NOTIFY = ['all', 'mentions', 'off'] as const;
 export type Notify = (typeof NOTIFY)[number];
 
+/** Names of conversations between two people. Rooms people make cannot have a dot. */
+export const DIRECT_PREFIX = 'dm.';
+export const isDirect = (room: string) => room.startsWith(DIRECT_PREFIX);
+
 @Schema({ collection: 'rooms', versionKey: false })
 export class Room {
   /** Never changes: messages and links point to the room by this name. */
@@ -43,6 +47,14 @@ export class Room {
   @Prop({ type: Types.ObjectId })
   lastMessageId?: Types.ObjectId;
 
+  /** The two people of a direct conversation. */
+  @Prop({ type: [String], default: undefined })
+  people?: string[];
+
+  /** Both names in a fixed order, so that two people have only one conversation. */
+  @Prop()
+  pair?: string;
+
   @Prop({ type: Date, default: () => new Date() })
   createdAt: Date;
 }
@@ -50,6 +62,7 @@ export type RoomDocument = HydratedDocument<Room>;
 export const RoomSchema = SchemaFactory.createForClass(Room);
 RoomSchema.index({ lastMessageId: -1 });
 RoomSchema.index({ inviteCode: 1 }, { sparse: true });
+RoomSchema.index({ pair: 1 }, { unique: true, sparse: true });
 
 /** One person in one room. */
 @Schema({ collection: 'members', versionKey: false })
@@ -73,6 +86,10 @@ export class Member {
   /** The last message this person has read. */
   @Prop({ type: Types.ObjectId })
   readUpTo?: Types.ObjectId;
+
+  /** A direct conversation stays off the list until there is a message after this one. */
+  @Prop({ type: Types.ObjectId })
+  hiddenUpTo?: Types.ObjectId;
 
   @Prop({ type: Date, default: () => new Date() })
   joinedAt: Date;

@@ -152,7 +152,10 @@ describe('running a room', () => {
     await as(chat.bob, 'patch', path, { content: 'all nice' }).expect(200);
     const { items } = (await get('/notifications')).body;
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ type: 'report', text: 'Rude' });
+    expect(items[0]).toMatchObject({
+      type: 'report',
+      text: 'Rude: “something rude”',
+    });
     const { body } = await get(`${inRoom}/reports`);
     expect(body).toHaveLength(1);
     expect(body[0]).toMatchObject({
@@ -162,6 +165,55 @@ describe('running a room', () => {
     });
     await as(chat.ann, 'delete', `${inRoom}/reports/${body[0]._id}`);
     expect((await get(`${inRoom}/reports`)).body).toEqual([]);
+  });
+
+  it('a report about the only person in charge still reaches someone', async () => {
+    const mine = await say(chat.ann, 'something rude');
+    const socket = await chat.t.connect(chat.ann.token);
+    const arrives = next(socket, 'notification');
+    const report = (id: string, who = chat.bob) =>
+      as(who, 'post', `/chat/messages/${id}/report`, {}).expect(204);
+    await report(mine._id);
+    expect(await arrives).toMatchObject({
+      type: 'report',
+      text: '“something rude”',
+      messageId: mine._id,
+    });
+    expect((await get(`${inRoom}/reports`)).body).toHaveLength(1);
+
+    // With an admin there, it goes to the admin and not to the one it is about.
+    await role('cat', 'admin').expect(200);
+    const quiet = collect(socket, 'notification');
+    await report((await say(chat.ann, 'rude again'))._id);
+    expect((await get('/notifications', chat.cat)).body.items).toMatchObject([
+      { type: 'report', text: '“rude again”' },
+    ]);
+    expect(quiet).toEqual([]);
+    expect((await get(`${inRoom}/reports`)).body).toEqual([]);
+    const { body } = await get(`${inRoom}/reports`, chat.cat);
+    expect(body).toHaveLength(2);
+    await as(chat.ann, 'delete', `${inRoom}/reports/${body[0]._id}`);
+    expect((await get(`${inRoom}/reports`, chat.cat)).body).toHaveLength(2);
+    const closed = next(socket, 'reports');
+    await as(chat.cat, 'delete', `${inRoom}/reports/${body[0]._id}`);
+    expect(await closed).toEqual({ name: 'general' });
+  });
+
+  it('what is gone also leaves an open inbox', async () => {
+    const socket = await chat.t.connect(chat.bob.token);
+    const message = await say(chat.ann, 'hey @bob');
+    let changed = next(socket, 'notifications');
+    await as(chat.ann, 'delete', `/chat/messages/${message._id}`).expect(200);
+    await changed;
+    // Someone who was only invited is not a member yet.
+    await makeRoom('secret', [], { visibility: 'private' });
+    await as(chat.ann, 'post', '/rooms/secret/invitations', {
+      username: 'bob',
+    }).expect(204);
+    changed = next(socket, 'notifications');
+    await as(chat.ann, 'delete', '/rooms/secret').expect(204);
+    await changed;
+    expect((await get('/notifications', chat.bob)).body.items).toEqual([]);
   });
 
   describe('deleting an account', () => {

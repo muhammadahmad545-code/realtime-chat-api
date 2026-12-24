@@ -17,11 +17,13 @@ import { Trim } from '../users/users.dto';
 import { MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
 
 export const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/** A room, or a conversation between two people. */
+const ANY_NAME = /^([a-z0-9][a-z0-9-]{0,29}|dm\.[0-9a-f]{24})$/;
 
 export class RoomDto {
   @ApiProperty({ example: 'general' })
   @IsString()
-  @Matches(ROOM_NAME, {
+  @Matches(ANY_NAME, {
     message:
       'Room names use small letters, numbers and dashes, up to 30 characters',
   })

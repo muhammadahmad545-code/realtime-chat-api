@@ -1,3 +1,5 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
+
 /** Allows `limit` actions per key in each time window. */
 export class RateLimiter {
   private readonly windows = new Map<string, { ends: number; used: number }>();
@@ -30,5 +32,20 @@ export class RateLimiter {
     for (const [key, window] of this.windows) {
       if (window.ends <= now) this.windows.delete(key);
     }
+  }
+}
+
+/** Counted per person: people on the same network share one address. */
+export class SearchLimit extends RateLimiter {
+  constructor() {
+    super(60, 60_000);
+  }
+
+  check(username: string) {
+    if (this.allow(username)) return;
+    throw new HttpException(
+      'You are searching very quickly. Wait a moment.',
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 }

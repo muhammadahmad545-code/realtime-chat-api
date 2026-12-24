@@ -19,7 +19,7 @@ import type { ChatSocket } from '../live/live.service';
 import { MembersService } from '../rooms/members.service';
 import { RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
-import { SeenDto, SendMessageDto, TypingDto } from './dto/chat.dto';
+import { BrowseDto, SeenDto, SendMessageDto, TypingDto } from './dto/chat.dto';
 
 /** What every event answers with, so the app always knows if it worked. */
 export type Reply<T = object> =
@@ -112,6 +112,15 @@ export class ChatGateway
   leave(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
     return this.handle(socket, RoomDto, body, async ({ room }) => {
       await this.live.close(socket, room);
+      return {};
+    });
+  }
+
+  /** While someone looks at the public rooms, they are told when the list changes. */
+  @SubscribeMessage('browse')
+  browse(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, BrowseDto, body, async ({ on }) => {
+      await this.live.browse(socket, on);
       return {};
     });
   }

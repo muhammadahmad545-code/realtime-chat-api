@@ -104,6 +104,11 @@ export class TypingDto extends RoomDto {
   typing: boolean;
 }
 
+export class BrowseDto {
+  @IsBoolean()
+  on: boolean;
+}
+
 export class SeenDto extends RoomDto {
   @IsMongoId()
   messageId: string;

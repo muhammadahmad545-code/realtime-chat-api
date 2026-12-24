@@ -2,6 +2,9 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AccountController } from '../account/account.controller';
 import { AuthModule } from '../auth/auth.module';
+import { Block, BlockSchema } from '../direct/block.schema';
+import { DirectController } from '../direct/direct.controller';
+import { DirectService } from '../direct/direct.service';
 import { ImagesModule } from '../images/images.module';
 import {
   Notification,
@@ -36,6 +39,7 @@ import { MessageViews } from './message-views';
       { name: Room.name, schema: RoomSchema },
       { name: Member.name, schema: MemberSchema },
       { name: Ban.name, schema: BanSchema },
+      { name: Block.name, schema: BlockSchema },
       { name: Report.name, schema: ReportSchema },
       { name: Notification.name, schema: NotificationSchema },
     ]),
@@ -48,9 +52,11 @@ import { MessageViews } from './message-views';
     ChatController,
     NotificationsController,
     AccountController,
+    DirectController,
   ],
   providers: [
     MessageViews,
+    DirectService,
     MembersService,
     RoomsService,
     ChatService,

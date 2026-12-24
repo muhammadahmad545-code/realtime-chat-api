@@ -1,0 +1,231 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { NOBODY } from '../chat/chat.schemas';
+import { isDuplicateKey } from '../common/mongo';
+import { RateLimiter } from '../common/rate-limiter';
+import { LiveService } from '../live/live.service';
+import {
+  DIRECT_PREFIX,
+  isDirect,
+  Member,
+  Room,
+  RoomDocument,
+} from '../rooms/rooms.schemas';
+import { PublicUser, UsersService } from '../users/users.service';
+import { Block } from './block.schema';
+
+/** Shown in place of someone who deleted their account. */
+const GONE: PublicUser = {
+  username: NOBODY,
+  name: 'Deleted account',
+  avatar: null,
+  status: '',
+};
+
+/** Usernames never contain a space. */
+const pairOf = (a: string, b: string) => [a, b].sort().join(' ');
+
+/**
+ * Conversations between two people, and blocking. A conversation is stored as a private
+ * room for two without an owner, so messages, read marks and live updates work the same.
+ */
+@Injectable()
+export class DirectService implements OnModuleInit {
+  private readonly startLimit = new RateLimiter(20, 10 * 60_000);
+
+  constructor(
+    @InjectModel(Room.name) private readonly rooms: Model<Room>,
+    @InjectModel(Member.name) private readonly members: Model<Member>,
+    @InjectModel(Block.name) private readonly blocks: Model<Block>,
+    private readonly users: UsersService,
+    private readonly live: LiveService,
+  ) {}
+
+  async onModuleInit() {
+    await this.blocks.init();
+  }
+
+  /** The conversation with someone. The other person sees it once a message is sent. */
+  async open(me: string, other: string): Promise<{ name: string }> {
+    const { username } = await this.users.byUsername(other);
+    if (username === me) {
+      throw new BadRequestException('You cannot write to yourself');
+    }
+    const pair = pairOf(me, username);
+    const known = await this.rooms.findOne({ pair });
+    if (known) {
+      const { modifiedCount } = await this.members.updateOne(
+        { room: known.name, username: me },
+        { $unset: { hiddenUpTo: 1 } },
+      );
+      if (modifiedCount) this.live.toUser(me, 'rooms');
+      return { name: known.name };
+    }
+    if (await this.isBlocked(username, me)) throw refused();
+    if (!this.startLimit.allow(me)) {
+      throw new HttpException(
+        'You are starting many conversations. Wait a few minutes.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const room = await this.create(pair, [me, username]);
+    // Also when both people start at the same moment, each of them is added once.
+    await this.members.bulkWrite(
+      [me, username].map((person) => ({
+        updateOne: {
+          filter: { room: room.name, username: person },
+          update: {
+            $setOnInsert: {
+              role: 'member',
+              notify: 'all',
+              joinedAt: new Date(),
+            },
+          },
+          upsert: true,
+        },
+      })),
+    );
+    this.live.subscribe(me, room.name);
+    this.live.subscribe(username, room.name);
+    return { name: room.name };
+  }
+
+  private async create(pair: string, people: string[]) {
+    const _id = new Types.ObjectId();
+    try {
+      return await this.rooms.create({
+        _id,
+        name: DIRECT_PREFIX + _id.toString(),
+        visibility: 'private',
+        capacity: 2,
+        memberCount: 2,
+        pair,
+        people,
+      });
+    } catch (error) {
+      const twin =
+        isDuplicateKey(error) && (await this.rooms.findOne({ pair }));
+      if (twin) return twin;
+      throw error;
+    }
+  }
+
+  /** Takes a conversation off someone's list until the next message. */
+  async hide(me: string, name: string) {
+    if (!isDirect(name))
+      throw new BadRequestException('Leave the room instead');
+    const room = await this.rooms.findOne({ name });
+    const { matchedCount } = await this.members.updateOne(
+      { room: name, username: me },
+      { $set: { hiddenUpTo: room?.lastMessageId ?? room?._id } },
+    );
+    if (!matchedCount) {
+      throw new NotFoundException('This conversation does not exist');
+    }
+    this.live.toUser(me, 'rooms');
+  }
+
+  /** Throws when a message cannot be sent, because someone is gone or blocked. */
+  async needOpen(name: string, me: string) {
+    const other = await this.otherIn(name, me);
+    if (other === NOBODY) {
+      throw new ForbiddenException('This person deleted their account');
+    }
+    const blocks = await this.blocks.find({
+      $or: [
+        { by: me, username: other },
+        { by: other, username: me },
+      ],
+    });
+    if (blocks.some((block) => block.by === me)) {
+      throw new ForbiddenException('You blocked this person');
+    }
+    if (blocks.length) throw refused();
+  }
+
+  /** The other person in each conversation, by room name. */
+  async peopleIn(rooms: RoomDocument[], me: string) {
+    const names = new Map(
+      rooms
+        .filter((room) => room.people)
+        .map((room) => [room.name, otherOf(room, me)]),
+    );
+    const people = await this.users.publicOf([...names.values()]);
+    return new Map(
+      [...names].map(([room, name]) => [room, people.get(name) ?? GONE]),
+    );
+  }
+
+  /** The other person keeps the conversation, with a name nobody can take over. */
+  async forgetPersonIn(name: string, username: string) {
+    const room = await this.rooms.findOne({ name });
+    const people = room?.people?.map((p) => (p === username ? NOBODY : p));
+    await this.rooms.updateOne(
+      { name },
+      { $set: { people }, $unset: { pair: 1 } },
+    );
+    this.live.toMembers(name, 'room:update', { name, person: GONE });
+  }
+
+  async forgetBlocks(username: string) {
+    await this.blocks.deleteMany({ $or: [{ by: username }, { username }] });
+  }
+
+  // ---- Blocking ----
+
+  async block(me: string, other: string): Promise<string> {
+    const { username } = await this.users.byUsername(other);
+    if (username === me) {
+      throw new BadRequestException('You cannot block yourself');
+    }
+    await this.blocks.updateOne(
+      { by: me, username },
+      { $setOnInsert: { createdAt: new Date() } },
+      { upsert: true },
+    );
+    this.live.toUser(me, 'blocked', { username, blocked: true });
+    return username;
+  }
+
+  async unblock(me: string, other: string) {
+    const { username } = await this.users.byUsername(other);
+    await this.blocks.deleteOne({ by: me, username });
+    this.live.toUser(me, 'blocked', { username, blocked: false });
+  }
+
+  async blockedBy(me: string): Promise<PublicUser[]> {
+    const blocks = await this.blocks.find({ by: me }).sort({ createdAt: -1 });
+    const people = await this.users.publicOf(blocks.map((b) => b.username));
+    return blocks.flatMap((block) => people.get(block.username) ?? []);
+  }
+
+  async isBlocked(by: string, username: string): Promise<boolean> {
+    return !!(await this.blocks.exists({ by, username }));
+  }
+
+  /** Those among these people who have blocked someone. */
+  async whoBlocked(username: string, people: string[]): Promise<Set<string>> {
+    const blocks = await this.blocks.find({ username, by: { $in: people } });
+    return new Set(blocks.map((block) => block.by));
+  }
+
+  private async otherIn(name: string, me: string) {
+    const room = await this.rooms.findOne({ name });
+    return room ? otherOf(room, me) : NOBODY;
+  }
+}
+
+const otherOf = (room: Room, me: string) =>
+  room.people?.find((name) => name !== me) ?? NOBODY;
+
+const refused = () =>
+  new ForbiddenException('This person does not accept messages from you');

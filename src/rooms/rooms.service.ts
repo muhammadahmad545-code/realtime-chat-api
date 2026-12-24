@@ -13,13 +13,21 @@ import { Message } from '../chat/chat.schemas';
 import { MessageView, MessageViews } from '../chat/message-views';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
+import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { MembersService, mutedUntil, NO_ROOM } from './members.service';
+import type { PublicUser } from '../users/users.service';
+import {
+  mayHandle,
+  MembersService,
+  mutedUntil,
+  NO_ROOM,
+} from './members.service';
 import { ChangeRoomDto, CreateRoomDto } from './rooms.dto';
 import {
   Ban,
+  isDirect,
   Member,
   MemberDocument,
   Notify,
@@ -42,6 +50,8 @@ export interface RoomInfo {
   capacity: number;
   memberCount: number;
   createdAt: string;
+  /** The other person, when this is a direct conversation. */
+  person: PublicUser | null;
 }
 export interface RoomSummary extends RoomInfo {
   role: Role;
@@ -54,7 +64,10 @@ export interface RoomSummary extends RoomInfo {
   mentions: number;
 }
 
-const toInfo = (room: RoomDocument): RoomInfo => ({
+const toInfo = (
+  room: RoomDocument,
+  person: PublicUser | null = null,
+): RoomInfo => ({
   name: room.name,
   icon: room.icon,
   description: room.description,
@@ -62,7 +75,14 @@ const toInfo = (room: RoomDocument): RoomInfo => ({
   capacity: room.capacity,
   memberCount: room.memberCount,
   createdAt: room.createdAt.toISOString(),
+  person,
 });
+
+/** Whether a direct conversation belongs on this person's list. */
+const isShown = (room: RoomDocument, { hiddenUpTo }: Member) =>
+  !isDirect(room.name) ||
+  (!!room.lastMessageId &&
+    (!hiddenUpTo || room.lastMessageId.toString() > hiddenUpTo.toString()));
 
 @Injectable()
 export class RoomsService implements OnModuleInit {
@@ -75,6 +95,7 @@ export class RoomsService implements OnModuleInit {
     @InjectModel(Report.name) private readonly reports: Model<Report>,
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     private readonly members: MembersService,
+    private readonly direct: DirectService,
     private readonly views: MessageViews,
     private readonly notifications: NotificationsService,
     private readonly images: ImagesService,
@@ -110,17 +131,22 @@ export class RoomsService implements OnModuleInit {
     await this.members.welcome(
       await this.memberships.create({ ...owned, room: room.name }),
     );
+    this.live.publicRoomsChanged();
     return toInfo(room);
   }
 
-  /** The rooms someone is in, the most recently active first. */
+  /** The rooms and conversations someone is in, the most recently active first. */
   async mine(username: string): Promise<RoomSummary[]> {
     const memberships = await this.members.roomsOf(username);
     const byRoom = new Map(memberships.map((member) => [member.room, member]));
-    const rooms = await this.rooms.find({ name: { $in: [...byRoom.keys()] } });
-    const last = await this.messages.find({
-      _id: { $in: rooms.flatMap((room) => room.lastMessageId ?? []) },
-    });
+    const found = await this.rooms.find({ name: { $in: [...byRoom.keys()] } });
+    const rooms = found.filter((room) => isShown(room, byRoom.get(room.name)!));
+    const [people, last] = await Promise.all([
+      this.direct.peopleIn(rooms, username),
+      this.messages.find({
+        _id: { $in: rooms.flatMap((room) => room.lastMessageId ?? []) },
+      }),
+    ]);
     const lastByRoom = new Map(
       (await this.views.present(last)).map((view) => [view.room, view]),
     );
@@ -129,7 +155,7 @@ export class RoomsService implements OnModuleInit {
       rooms.map(async (room) => {
         const member = byRoom.get(room.name)!;
         return {
-          ...toInfo(room),
+          ...toInfo(room, people.get(room.name)),
           role: member.role,
           notify: member.notify,
           mutedUntil: mutedUntil(member)?.toISOString() ?? null,
@@ -169,16 +195,24 @@ export class RoomsService implements OnModuleInit {
   /** Public rooms, the most recently active first. */
   async discover(username: string, text = '') {
     const matches = containsText(text.replace(/^#/, ''));
-    const [rooms, mine] = await Promise.all([
-      this.rooms
-        .find({
-          visibility: { $ne: 'private' },
-          ...(text && { $or: [{ name: matches }, { description: matches }] }),
-        })
-        .sort({ lastMessageId: -1, _id: -1 })
-        .limit(DISCOVER_LIMIT),
+    const [order, mine] = await Promise.all([
+      this.rooms.aggregate<{ _id: Types.ObjectId }>([
+        {
+          $match: {
+            visibility: { $ne: 'private' },
+            ...(text && { $or: [{ name: matches }, { description: matches }] }),
+          },
+        },
+        // Ids start with the time, so a new room without messages is not left at the end.
+        { $project: { active: { $ifNull: ['$lastMessageId', '$_id'] } } },
+        { $sort: { active: -1 } },
+        { $limit: DISCOVER_LIMIT },
+      ]),
       this.members.roomsOf(username),
     ]);
+    const found = await this.rooms.find({ _id: { $in: order } });
+    const byId = new Map(found.map((room) => [room.id, room]));
+    const rooms = order.flatMap(({ _id }) => byId.get(_id.toString()) ?? []);
     const joined = new Set(mine.map((member) => member.room));
     return rooms.map((room) => ({
       ...toInfo(room),
@@ -195,8 +229,11 @@ export class RoomsService implements OnModuleInit {
       this.members.list(name),
     ]);
     if (!room) throw new NotFoundException(NO_ROOM);
+    const person = (await this.direct.peopleIn([room], username)).get(name);
     return {
-      ...toInfo(room),
+      ...toInfo(room, person),
+      blocked:
+        !!person && (await this.direct.isBlocked(username, person.username)),
       role: me.role,
       notify: me.notify,
       mutedUntil: mutedUntil(me)?.toISOString() ?? null,
@@ -220,6 +257,7 @@ export class RoomsService implements OnModuleInit {
     await room.save();
     const info = toInfo(room);
     this.live.toMembers(name, 'room:update', info);
+    this.live.publicRoomsChanged();
     return info;
   }
 
@@ -239,26 +277,39 @@ export class RoomsService implements OnModuleInit {
     return { name };
   }
 
+  /**
+   * What members reported. A report about yourself is only shown when nobody else could
+   * deal with it.
+   */
   async reportsIn(username: string, name: string) {
     await this.members.need(name, username, 'admin');
-    const reports = await this.reports
-      .find({ room: name })
-      .sort({ createdAt: -1 })
-      .limit(50);
-    return reports.map((report) => ({
-      _id: report.id,
-      messageId: report.messageId.toString(),
-      from: report.from,
-      author: report.author,
-      text: report.text,
-      reason: report.reason,
-      createdAt: report.createdAt.toISOString(),
-    }));
+    const [reports, staff] = await Promise.all([
+      this.reports.find({ room: name }).sort({ createdAt: -1 }).limit(50),
+      this.members.staffOf(name),
+    ]);
+    return reports
+      .filter((report) => mayHandle(username, report, staff))
+      .map((report) => ({
+        _id: report.id,
+        messageId: report.messageId.toString(),
+        from: report.from,
+        author: report.author,
+        text: report.text,
+        reason: report.reason,
+        createdAt: report.createdAt.toISOString(),
+      }));
   }
 
   async closeReport(username: string, name: string, id: string) {
     await this.members.need(name, username, 'admin');
-    await this.reports.deleteOne({ _id: new Types.ObjectId(id), room: name });
+    const staff = await this.members.staffOf(name);
+    const report = await this.reports.findOne({
+      _id: new Types.ObjectId(id),
+      room: name,
+    });
+    if (!report || !mayHandle(username, report, staff)) return;
+    await report.deleteOne();
+    staff.forEach((person) => this.live.toUser(person, 'reports', { name }));
   }
 
   async remove(username: string, name: string) {
@@ -269,6 +320,10 @@ export class RoomsService implements OnModuleInit {
   /** Takes someone out of all their rooms. Rooms they own get a new owner or are deleted. */
   async forgetPerson(username: string) {
     for (const { room, role } of await this.members.roomsOf(username)) {
+      if (isDirect(room)) {
+        await this.leaveDirect(room, username);
+        continue;
+      }
       if (role === 'owner') {
         const heir = await this.members.findHeir(room, username);
         if (!heir) {
@@ -280,6 +335,18 @@ export class RoomsService implements OnModuleInit {
       await this.members.remove(room, username, 'left');
     }
     await this.bans.deleteMany({ username });
+    await this.direct.forgetBlocks(username);
+  }
+
+  /** Deleted when nobody is left to read it. */
+  private async leaveDirect(name: string, username: string) {
+    const [room, others] = await Promise.all([
+      this.rooms.findOne({ name }),
+      this.memberships.exists({ room: name, username: { $ne: username } }),
+    ]);
+    if (!others || !room?.lastMessageId) return this.erase(name);
+    await this.members.remove(name, username, 'left');
+    await this.direct.forgetPersonIn(name, username);
   }
 
   private async erase(name: string) {
@@ -297,5 +364,6 @@ export class RoomsService implements OnModuleInit {
       this.reports.deleteMany({ room: name }),
       this.notifications.forgetRoom(name),
     ]);
+    this.live.publicRoomsChanged();
   }
 }

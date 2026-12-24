@@ -11,11 +11,12 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
+import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { MembersService, NO_ROOM } from '../rooms/members.service';
-import { Member, Report, Room } from '../rooms/rooms.schemas';
+import { mayHandle, MembersService, NO_ROOM } from '../rooms/members.service';
+import { isDirect, Member, Report, Room } from '../rooms/rooms.schemas';
 import { UsersService } from '../users/users.service';
 import { Message, MessageDocument, NOBODY } from './chat.schemas';
 import { HistoryDto, SendMessageDto } from './dto/chat.dto';
@@ -54,6 +55,7 @@ export class ChatService implements OnModuleInit {
     @InjectModel(Report.name) private readonly reports: Model<Report>,
     private readonly views: MessageViews,
     private readonly members: MembersService,
+    private readonly direct: DirectService,
     private readonly notifications: NotificationsService,
     private readonly users: UsersService,
     private readonly images: ImagesService,
@@ -152,6 +154,8 @@ export class ChatService implements OnModuleInit {
   /** Notifies the people a message is meant for, unless they turned the room off. */
   private async tellPeople(message: MessageView) {
     const { room, sender, mentions, replyTo } = message;
+    // Every message there is for the other person already.
+    if (isDirect(room)) return;
     const answered = replyTo && replyTo.sender !== NOBODY ? replyTo.sender : '';
     const wanted = [...new Set([...mentions, answered])].filter(
       (name) => name && name !== sender,
@@ -162,7 +166,10 @@ export class ChatService implements OnModuleInit {
       username: { $in: wanted },
       notify: { $ne: 'off' },
     });
-    const names = listening.map((member) => member.username);
+    const blocked = await this.direct.whoBlocked(sender, wanted);
+    const names = listening
+      .map((member) => member.username)
+      .filter((name) => !blocked.has(name));
     const details = {
       room,
       from: sender,
@@ -249,7 +256,11 @@ export class ChatService implements OnModuleInit {
 
   async pin(username: string, id: string, pinned: boolean) {
     const message = await this.find(username, id);
-    await this.members.need(message.room, username, 'admin');
+    await this.members.need(
+      message.room,
+      username,
+      isDirect(message.room) ? 'member' : 'admin',
+    );
     if (pinned && !message.pinnedAt) {
       const pins = await this.messages.countDocuments({
         room: message.room,
@@ -269,6 +280,11 @@ export class ChatService implements OnModuleInit {
   /** Shows a message to the people who run the room. */
   async report(username: string, id: string, reason = '') {
     const message = await this.find(username, id);
+    if (isDirect(message.room)) {
+      throw new BadRequestException(
+        'Nobody runs this conversation. You can block this person instead',
+      );
+    }
     if (message.sender === username) {
       throw new BadRequestException('You can delete your own message instead');
     }
@@ -286,15 +302,22 @@ export class ChatService implements OnModuleInit {
       throw error;
     }
     const staff = await this.members.staffOf(message.room);
+    const report = { author: message.sender, from: username };
+    const said = message.content || 'A picture';
     await this.notifications.add(
-      staff.filter((name) => name !== username && name !== message.sender),
+      staff.filter(
+        (name) => name !== username && mayHandle(name, report, staff),
+      ),
       {
         type: 'report',
         room: message.room,
         from: username,
         messageId: message._id,
-        text: reason,
+        text: reason ? `${reason}: “${said}”` : `“${said}”`,
       },
+    );
+    staff.forEach((name) =>
+      this.live.toUser(name, 'reports', { name: message.room }),
     );
   }
 

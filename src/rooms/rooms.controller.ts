@@ -11,10 +11,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { ChatService } from '../chat/chat.service';
 import { SearchMessagesDto } from '../chat/dto/chat.dto';
+import { SearchLimit } from '../common/rate-limiter';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SearchDto } from '../users/users.dto';
 import { MembersService } from './members.service';
@@ -32,13 +33,13 @@ import {
 } from './rooms.dto';
 import { RoomsService } from './rooms.service';
 
-const LimitSearches = () => Throttle({ default: { ttl: 60_000, limit: 60 } });
-
 @ApiTags('Rooms')
 @ApiBearerAuth()
 @Controller()
 @UseGuards(ThrottlerGuard, AuthGuard)
 export class RoomsController {
+  private readonly searches = new SearchLimit();
+
   constructor(
     private readonly rooms: RoomsService,
     private readonly members: MembersService,
@@ -61,9 +62,9 @@ export class RoomsController {
   }
 
   @Get('discover')
-  @LimitSearches()
   @ApiOperation({ summary: 'Public rooms, by activity or by search text' })
   discover(@Me() me: string, @Query() { q }: SearchDto) {
+    this.searches.check(me);
     return this.rooms.discover(me, q);
   }
 
@@ -215,13 +216,13 @@ export class RoomsController {
   }
 
   @Get('rooms/:room/search')
-  @LimitSearches()
   @ApiOperation({ summary: 'Find messages by text' })
   search(
     @Me() me: string,
     @Param() { room }: RoomDto,
     @Query() { q }: SearchMessagesDto,
   ) {
+    this.searches.check(me);
     return this.chat.search(me, room, q);
   }
 
