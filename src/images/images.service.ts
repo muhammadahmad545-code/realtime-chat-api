@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -10,12 +11,17 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
 import { Model } from 'mongoose';
 import { RateLimiter } from '../common/rate-limiter';
+import { StorageService } from '../common/storage.service';
+import { User } from '../users/user.schema';
 import { Image } from './image.schema';
 import { detectImageType, detectSoundType } from './image-type';
+import { Slots } from './slots';
 
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 /** Free databases are small: one person must not be able to fill it. */
 export const MAX_BYTES_PER_DAY = 40 * 1024 * 1024;
+/** On the first day, so that making many accounts does not help much either. */
+export const MAX_BYTES_FIRST_DAY = 10 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
 
@@ -23,11 +29,24 @@ const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
 export class ImagesService implements OnModuleInit {
   /** Per person, because people on the same network share one address. */
   private readonly uploads = new RateLimiter(20, 60_000);
+  /** Files on their way in, by person. */
+  readonly arriving = new Slots(20, 3);
+  /** Bytes on their way out, by address. */
+  readonly leaving = new Slots(60 * 1024 * 1024, 24 * 1024 * 1024);
 
-  constructor(@InjectModel(Image.name) private readonly images: Model<Image>) {}
+  constructor(
+    @InjectModel(Image.name) private readonly images: Model<Image>,
+    @InjectModel(User.name) private readonly users: Model<User>,
+    private readonly storage: StorageService,
+  ) {}
 
   async onModuleInit() {
     await this.images.init();
+  }
+
+  /** Throws when someone has sent too many files in a short time. */
+  mayUpload(owner: string) {
+    if (this.uploads.isFull(owner)) throw tooFast();
   }
 
   /** Throws when the file is not a picture we accept. */
@@ -62,18 +81,21 @@ export class ImagesService implements OnModuleInit {
   }
 
   private async save(data: Buffer, type: string, owner: string) {
-    if (!this.uploads.allow(owner)) {
-      throw new HttpException(
-        'You are sending files very quickly. Wait a moment.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    if ((await this.usedToday(owner)) + data.length > MAX_BYTES_PER_DAY) {
-      throw new HttpException(
+    if (!this.uploads.allow(owner)) throw tooFast();
+    const [used, isNew] = await Promise.all([
+      this.usedToday(owner),
+      this.users.exists({
+        username: owner,
+        createdAt: { $gt: new Date(Date.now() - DAY_MS) },
+      }),
+    ]);
+    const most = isNew ? MAX_BYTES_FIRST_DAY : MAX_BYTES_PER_DAY;
+    if (used + data.length > most) {
+      throw new ForbiddenException(
         'You have sent a lot of pictures and recordings today. Please try again tomorrow.',
-        HttpStatus.TOO_MANY_REQUESTS,
       );
     }
+    await this.storage.needRoomForFile(data.length);
     const image = await this.images.create({
       _id: randomUUID(),
       data,
@@ -103,6 +125,13 @@ export class ImagesService implements OnModuleInit {
     return result.modifiedCount === 1;
   }
 
+  /** Everything but the file itself. */
+  async about(id: string) {
+    const image = await this.images.findById(id).select('-data');
+    if (!image) throw new NotFoundException('File not found');
+    return image;
+  }
+
   async get(id: string) {
     const image = await this.images.findById(id);
     if (!image) throw new NotFoundException('File not found');
@@ -121,3 +150,9 @@ export class ImagesService implements OnModuleInit {
     return sum?.bytes ?? 0;
   }
 }
+
+const tooFast = () =>
+  new HttpException(
+    'You are sending files very quickly. Wait a moment.',
+    HttpStatus.TOO_MANY_REQUESTS,
+  );

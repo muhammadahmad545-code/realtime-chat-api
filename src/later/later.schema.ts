@@ -16,6 +16,10 @@ export class Later {
   @Prop({ type: Date, required: true })
   sendAt: Date;
 
+  /** Set when they had sent too much at once. Others do not have to wait for it. */
+  @Prop({ type: Date })
+  waitUntil?: Date;
+
   /** Given to the message, so that it is never sent twice, even after a crash. */
   @Prop({ required: true })
   clientId: string;

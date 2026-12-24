@@ -12,9 +12,13 @@ async function bootstrap() {
   const config = setupApp(app);
   await app.listen(config.port);
 
-  new Logger('Bootstrap').log(
-    `Listening on ${await app.getUrl()} (API docs at /api)`,
-  );
+  const logger = new Logger('Bootstrap');
+  logger.log(`Listening on ${await app.getUrl()} (API docs at /api)`);
+  if (process.env.NODE_ENV === 'production' && !config.trustProxy) {
+    logger.warn(
+      'TRUST_PROXY is 0. Behind a proxy, as on most hosts, all visitors then share one limit for signing in.',
+    );
+  }
 }
 
 bootstrap().catch((error: Error) => {

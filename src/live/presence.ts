@@ -20,6 +20,10 @@ export class Presence {
     }
   }
 
+  connections(username: string): number {
+    return this.people.get(username)?.sockets.size ?? 0;
+  }
+
   /** The rooms where this person just went offline. Empty while another tab is open. */
   disconnect(username: string, socketId: string): string[] {
     const person = this.people.get(username);

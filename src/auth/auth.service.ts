@@ -15,6 +15,7 @@ import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 import { Model } from 'mongoose';
 import { RateLimiter } from '../common/rate-limiter';
+import { StorageService } from '../common/storage.service';
 import { APP_CONFIG, AppConfig } from '../config';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
@@ -63,6 +64,7 @@ export class AuthService implements OnModuleInit {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly users: UsersService,
     private readonly images: ImagesService,
+    private readonly storage: StorageService,
     private readonly live: LiveService,
     private readonly jwt: JwtService,
   ) {}
@@ -78,6 +80,7 @@ export class AuthService implements OnModuleInit {
       throw new ConflictException('That username is already taken');
     }
     if (avatar) this.images.checkType(avatar);
+    await this.storage.needRoomForText();
 
     const recoveryCode = newRecoveryCode();
     const user = await this.users.create({
@@ -156,31 +159,29 @@ export class AuthService implements OnModuleInit {
     }
   }
 
-  /** Checks a token and loads its user. Used by the REST API and by the live connection. */
+  /**
+   * Checks a token and loads its user. Used by the REST API and by the live connection.
+   * Only a bad token gives an UnauthorizedException, never a problem with the database:
+   * the website would sign everybody out.
+   */
   async verify(token: unknown): Promise<Session> {
-    try {
-      const { sub, sid, exp } = await this.jwt.verifyAsync<{
-        sub: string;
-        sid: string;
-        exp: number;
-      }>(String(token));
-      const [signIn, user] = await Promise.all([
-        this.signIns.findOne({ _id: String(sid), userId: sub }),
-        this.users.findById(sub),
-      ]);
-      if (signIn && user) {
-        if (Date.now() - signIn.lastUsedAt.getTime() > LAST_USED_EVERY_MS) {
-          await this.signIns.updateOne(
-            { _id: sid },
-            { $set: { lastUsedAt: new Date() } },
-          );
-        }
-        return { id: sid, user, expiresAt: exp * 1000 };
-      }
-    } catch {
-      // Fall through: a bad token and a missing user get the same answer.
+    const content = await this.jwt
+      .verifyAsync<{ sub: string; sid: string; exp: number }>(String(token))
+      .catch(() => null);
+    if (!content) throw signInAgain();
+    const { sub, sid, exp } = content;
+    const [signIn, user] = await Promise.all([
+      this.signIns.findOne({ _id: String(sid), userId: sub }),
+      this.users.findById(sub),
+    ]);
+    if (!signIn || !user) throw signInAgain();
+    if (Date.now() - signIn.lastUsedAt.getTime() > LAST_USED_EVERY_MS) {
+      await this.signIns.updateOne(
+        { _id: sid },
+        { $set: { lastUsedAt: new Date() } },
+      );
     }
-    throw new UnauthorizedException('Please sign in again');
+    return { id: sid, user, expiresAt: exp * 1000 };
   }
 
   async sessions(session: Session) {
@@ -256,3 +257,5 @@ export class AuthService implements OnModuleInit {
     };
   }
 }
+
+const signInAgain = () => new UnauthorizedException('Please sign in again');

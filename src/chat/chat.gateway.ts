@@ -1,4 +1,10 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { Type } from '@nestjs/common';
 import {
   ConnectedSocket,
@@ -14,12 +20,19 @@ import { validate } from 'class-validator';
 import { Server } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
 import { RateLimiter } from '../common/rate-limiter';
+import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import type { ChatSocket } from '../live/live.service';
 import { MembersService } from '../rooms/members.service';
 import { RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
-import { BrowseDto, SeenDto, SendMessageDto, TypingDto } from './dto/chat.dto';
+import {
+  BrowseDto,
+  OpenRoomDto,
+  SeenDto,
+  SendMessageDto,
+  TypingDto,
+} from './dto/chat.dto';
 
 /** What every event answers with, so the app always knows if it worked. */
 export type Reply<T = object> =
@@ -36,11 +49,13 @@ export class ChatGateway
 {
   private readonly logger = new Logger(ChatGateway.name);
   private readonly eventLimit = new RateLimiter(100, 10_000);
+  private readonly connectLimit = new RateLimiter(60, 60_000);
 
   constructor(
     private readonly auth: AuthService,
     private readonly chat: ChatService,
     private readonly members: MembersService,
+    private readonly direct: DirectService,
     private readonly live: LiveService,
   ) {}
 
@@ -51,15 +66,25 @@ export class ChatGateway
       this.auth
         .verify(socket.handshake.auth.token)
         .then(({ id, user, expiresAt }) => {
+          const { username } = user;
+          if (!this.connectLimit.allow(username) || this.live.isFull(username))
+            return next(new Error('too many connections'));
           socket.data = {
-            username: user.username,
+            username,
             sessionId: id,
             expiresAt,
             open: new Set(),
           };
           next();
         })
-        .catch(() => next(new Error('unauthorized')));
+        .catch((error) => {
+          // Only the first makes the website forget the sign-in.
+          if (error instanceof UnauthorizedException) {
+            return next(new Error('unauthorized'));
+          }
+          this.logger.error(error);
+          next(new Error('unavailable'));
+        });
     });
   }
 
@@ -69,13 +94,17 @@ export class ChatGateway
       Math.min(socket.data.expiresAt - Date.now(), MAX_TIMEOUT_MS),
     );
     const { username } = socket.data;
-    await this.live.connect(socket);
-    // Signed out in the moment between the check and now?
     try {
-      await this.auth.verify(socket.handshake.auth.token);
-      for (const { room } of await this.members.roomsOf(username)) {
-        this.live.subscribe(username, room);
+      if (!(await this.live.connect(socket))) {
+        socket.disconnect(true);
+        return;
       }
+      // Signed out in the moment between the check and now?
+      await this.auth.verify(socket.handshake.auth.token);
+      const memberships = await this.members.roomsOf(username);
+      const rooms = memberships.map((member) => member.room);
+      const quiet = await this.direct.quietAmong(rooms, username);
+      await this.live.follow(socket, rooms, quiet);
     } catch {
       socket.disconnect(true);
     }
@@ -86,12 +115,13 @@ export class ChatGateway
     this.live.disconnect(socket);
   }
 
-  /** Opens a room on screen. Opening a public room for the first time joins it. */
+  /** Opens a room on screen. A public room is joined first, unless `join` is false. */
   @SubscribeMessage('join')
   join(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
-    return this.handle(socket, RoomDto, body, async ({ room }) => {
+    return this.handle(socket, OpenRoomDto, body, async ({ room, join }) => {
       const { username } = socket.data;
-      await this.members.join(room, username);
+      if (join === false) await this.members.need(room, username);
+      else await this.members.join(room, username);
       await this.live.open(socket, room);
       try {
         // They may have been removed while the connection was being added.
@@ -134,10 +164,11 @@ export class ChatGateway
 
   @SubscribeMessage('typing')
   typing(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
-    // eslint-disable-next-line @typescript-eslint/require-await
     return this.handle(socket, TypingDto, body, async ({ room, typing }) => {
       this.mustBeOpen(socket, room);
       const { username } = socket.data;
+      // Not from someone who is muted or blocked.
+      if (typing) await this.members.needVoice(room, username);
       this.live.toOthers(room, username, 'typing', { room, username, typing });
       return {};
     });

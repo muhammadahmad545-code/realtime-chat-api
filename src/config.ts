@@ -15,6 +15,8 @@ export interface AppConfig {
   authAttempts: number;
   /** Requests allowed per address and endpoint, every minute. */
   requestsPerMinute: number;
+  /** How big the database may get. 0 when there is no limit. */
+  storageMb: number;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
@@ -34,9 +36,15 @@ function wholeNumber(
   return value;
 }
 
-/** Separate because the rate limit decorator cannot use injected settings. */
+/** These two are separate because the rate limit decorator cannot use injected settings. */
 export function loadAuthAttempts(env: NodeJS.ProcessEnv = process.env): number {
   return wholeNumber(env, 'AUTH_ATTEMPTS', 20, 1);
+}
+
+export function loadRequestsPerMinute(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  return wholeNumber(env, 'REQUESTS_PER_MINUTE', 300, 1);
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -63,6 +71,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       .filter(Boolean),
     trustProxy: wholeNumber(env, 'TRUST_PROXY', 0, 0),
     authAttempts: loadAuthAttempts(env),
-    requestsPerMinute: wholeNumber(env, 'REQUESTS_PER_MINUTE', 300, 1),
+    requestsPerMinute: loadRequestsPerMinute(env),
+    storageMb: wholeNumber(env, 'STORAGE_MB', 512, 0),
   };
 }

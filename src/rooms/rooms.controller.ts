@@ -272,6 +272,7 @@ export class RoomsController {
     @Param() { room }: RoomDto,
     @Query() { kind, before }: SharedDto,
   ) {
+    this.searches.check(me);
     return this.chat.shared(me, room, kind, before);
   }
 

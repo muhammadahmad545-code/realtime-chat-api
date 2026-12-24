@@ -25,6 +25,8 @@ const session = (id: string) => `session:${id}`;
 /** People looking at the list of public rooms. */
 const BROWSING = 'browsing';
 const BROWSING_EVERY_MS = 3000;
+/** Tabs and devices of one person. */
+export const MAX_CONNECTIONS = 20;
 
 /** The one place that sends live events and decides which connections get them. */
 @Injectable()
@@ -67,10 +69,26 @@ export class LiveService {
       .emit(event, data);
   }
 
-  async connect(socket: ChatSocket) {
+  /** False when this person has too many connections already. */
+  async connect(socket: ChatSocket): Promise<boolean> {
     const { username, sessionId } = socket.data;
-    await socket.join([user(username), session(sessionId)]);
+    if (this.isFull(username)) return false;
     this.presence.connect(username, socket.id);
+    await socket.join([user(username), session(sessionId)]);
+    return true;
+  }
+
+  isFull(username: string) {
+    return this.presence.connections(username) >= MAX_CONNECTIONS;
+  }
+
+  /** Gives a new connection the updates of its person's rooms. */
+  async follow(socket: ChatSocket, rooms: string[], quiet: Set<string>) {
+    if (!socket.connected) return;
+    await socket.join(rooms.map(members));
+    for (const room of rooms) {
+      if (!quiet.has(room)) this.showOnline(room, socket.data.username);
+    }
   }
 
   disconnect(socket: ChatSocket) {
@@ -83,9 +101,19 @@ export class LiveService {
   /** Gives every connection of a member the updates of a room. */
   subscribe(username: string, room: string) {
     this.server.in(user(username)).socketsJoin(members(room));
+  }
+
+  /** Lets the members see that someone is here, if they are. */
+  showOnline(room: string, username: string) {
     if (this.presence.addTo(room, username)) {
       this.announce(room, username, true);
     }
+  }
+
+  hideOnline(room: string, username: string) {
+    if (!this.presence.in(room).includes(username)) return;
+    this.presence.removeFrom(room, username);
+    this.announce(room, username, false);
   }
 
   async open(socket: ChatSocket, room: string) {
@@ -101,10 +129,7 @@ export class LiveService {
   /** Cuts a person off from a room on all their devices at once. */
   async drop(username: string, room: string, reason: RemovedReason) {
     await this.cut(user(username), room);
-    if (this.presence.in(room).includes(username)) {
-      this.presence.removeFrom(room, username);
-      this.announce(room, username, false);
-    }
+    this.hideOnline(room, username);
     this.toUser(username, 'removed', { room, reason });
   }
 

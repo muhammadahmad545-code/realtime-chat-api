@@ -10,9 +10,7 @@ import {
   Post,
   UploadedFile,
   UseGuards,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
   ApiConsumes,
@@ -21,7 +19,7 @@ import {
 } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { loadAuthAttempts } from '../config';
-import { MAX_IMAGE_BYTES } from '../images/images.service';
+import { FileUpload } from '../images/upload';
 import { UserDocument } from '../users/user.schema';
 import { toProfile } from '../users/users.service';
 import {
@@ -51,11 +49,7 @@ export class AuthController {
     description: 'The recovery code in the answer is shown only this once.',
   })
   @ApiConsumes('multipart/form-data', 'application/json')
-  @UseInterceptors(
-    FileInterceptor('avatar', {
-      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
-    }),
-  )
+  @FileUpload('avatar')
   register(
     @Body() dto: RegisterDto,
     @UploadedFile() avatar?: Express.Multer.File,

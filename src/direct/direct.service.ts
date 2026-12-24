@@ -119,6 +119,34 @@ export class DirectService implements OnModuleInit {
     }
   }
 
+  /**
+   * The conversations where nobody may see who is online: nothing was written yet, so the
+   * other person does not even know about it, or one of the two blocked the other.
+   */
+  async quietAmong(names: string[], me: string): Promise<Set<string>> {
+    const [rooms, blocks] = await Promise.all([
+      this.rooms.find({ name: { $in: names.filter(isDirect) } }),
+      this.blocks.find({ $or: [{ by: me }, { username: me }] }),
+    ]);
+    const blocked = new Set(
+      blocks.flatMap(({ by, username }) => [by, username]),
+    );
+    return new Set(
+      rooms
+        .filter((room) => !room.lastMessageId || blocked.has(otherOf(room, me)))
+        .map((room) => room.name),
+    );
+  }
+
+  /** After the first message, and after blocking or unblocking. */
+  async updateOnline(name: string, me: string) {
+    const quiet = await this.quietAmong([name], me);
+    for (const { username } of await this.members.find({ room: name })) {
+      if (quiet.has(name)) this.live.hideOnline(name, username);
+      else this.live.showOnline(name, username);
+    }
+  }
+
   /** Takes a conversation off someone's list until the next message. */
   async hide(me: string, name: string) {
     if (!isDirect(name))
@@ -193,6 +221,7 @@ export class DirectService implements OnModuleInit {
       { upsert: true },
     );
     this.live.toUser(me, 'blocked', { username, blocked: true });
+    await this.updateOnlineWith(me, username);
     return username;
   }
 
@@ -200,6 +229,7 @@ export class DirectService implements OnModuleInit {
     const { username } = await this.users.byUsername(other);
     await this.blocks.deleteOne({ by: me, username });
     this.live.toUser(me, 'blocked', { username, blocked: false });
+    await this.updateOnlineWith(me, username);
   }
 
   async blockedBy(me: string): Promise<PublicUser[]> {
@@ -216,6 +246,11 @@ export class DirectService implements OnModuleInit {
   async whoBlocked(username: string, people: string[]): Promise<Set<string>> {
     const blocks = await this.blocks.find({ username, by: { $in: people } });
     return new Set(blocks.map((block) => block.by));
+  }
+
+  private async updateOnlineWith(me: string, other: string) {
+    const room = await this.rooms.findOne({ pair: pairOf(me, other) });
+    if (room) await this.updateOnline(room.name, me);
   }
 
   private async otherIn(name: string, me: string) {

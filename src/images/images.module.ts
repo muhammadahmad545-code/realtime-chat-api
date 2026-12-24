@@ -1,15 +1,20 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { StorageService } from '../common/storage.service';
+import { User, UserSchema } from '../users/user.schema';
 import { Image, ImageSchema } from './image.schema';
 import { ImagesController } from './images.controller';
 import { ImagesService } from './images.service';
 
 @Module({
   imports: [
-    MongooseModule.forFeature([{ name: Image.name, schema: ImageSchema }]),
+    MongooseModule.forFeature([
+      { name: Image.name, schema: ImageSchema },
+      { name: User.name, schema: UserSchema },
+    ]),
   ],
   controllers: [ImagesController],
-  providers: [ImagesService],
-  exports: [ImagesService],
+  providers: [ImagesService, StorageService],
+  exports: [ImagesService, StorageService],
 })
 export class ImagesModule {}

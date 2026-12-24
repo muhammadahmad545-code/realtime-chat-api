@@ -62,6 +62,10 @@ export class Room {
   @Prop()
   pair?: string;
 
+  /** Being deleted: nobody can get in any more. */
+  @Prop()
+  closing?: boolean;
+
   @Prop({ type: Date, default: () => new Date() })
   createdAt: Date;
 }
@@ -132,6 +136,23 @@ export class Ban {
 export const BanSchema = SchemaFactory.createForClass(Ban);
 BanSchema.index({ room: 1, username: 1 }, { unique: true });
 
+/** Of someone who left while muted, so that coming back does not end it. */
+@Schema({ collection: 'mutes', versionKey: false })
+export class Mute {
+  @Prop({ required: true })
+  room: string;
+
+  @Prop({ required: true })
+  username: string;
+
+  @Prop({ type: Date, required: true, expires: 0 })
+  until: Date;
+}
+export const MuteSchema = SchemaFactory.createForClass(Mute);
+MuteSchema.index({ room: 1, username: 1 }, { unique: true });
+
+const REPORTS_KEPT_FOR_SECONDS = 90 * 24 * 60 * 60;
+
 /** A message that a member showed to the people who run the room. */
 @Schema({ collection: 'reports', versionKey: false })
 export class Report {
@@ -154,7 +175,11 @@ export class Report {
   @Prop({ default: '' })
   reason: string;
 
-  @Prop({ type: Date, default: () => new Date() })
+  @Prop({
+    type: Date,
+    default: () => new Date(),
+    expires: REPORTS_KEPT_FOR_SECONDS,
+  })
   createdAt: Date;
 }
 export const ReportSchema = SchemaFactory.createForClass(Report);

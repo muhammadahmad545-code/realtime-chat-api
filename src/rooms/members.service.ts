@@ -25,6 +25,7 @@ import {
   MAX_MEMBERS,
   Member,
   MemberDocument,
+  Mute,
   rank,
   Role,
   Room,
@@ -64,6 +65,7 @@ export class MembersService implements OnModuleInit {
     @InjectModel(Room.name) private readonly rooms: Model<Room>,
     @InjectModel(Member.name) private readonly members: Model<Member>,
     @InjectModel(Ban.name) private readonly bans: Model<Ban>,
+    @InjectModel(Mute.name) private readonly mutes: Model<Mute>,
     private readonly users: UsersService,
     private readonly direct: DirectService,
     private readonly notifications: NotificationsService,
@@ -71,7 +73,11 @@ export class MembersService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    await Promise.all([this.members.init(), this.bans.init()]);
+    await Promise.all([
+      this.members.init(),
+      this.bans.init(),
+      this.mutes.init(),
+    ]);
   }
 
   // ---- Permission checks ----
@@ -87,6 +93,7 @@ export class MembersService implements OnModuleInit {
       const isPublic = await this.rooms.exists({
         name: room,
         visibility: { $ne: 'private' },
+        closing: { $ne: true },
       });
       if (!isPublic) throw new NotFoundException(NO_ROOM);
       throw new ForbiddenException('Join the room first');
@@ -133,7 +140,7 @@ export class MembersService implements OnModuleInit {
    */
   async join(name: string, username: string, code?: string) {
     const room = await this.rooms.findOne({ name }).select('+inviteCode');
-    if (!room) throw new NotFoundException(NO_ROOM);
+    if (!room || room.closing) throw new NotFoundException(NO_ROOM);
     const already = await this.members.findOne({ room: name, username });
     if (already) return already;
 
@@ -159,6 +166,7 @@ export class MembersService implements OnModuleInit {
     const place = await this.rooms.findOneAndUpdate(
       {
         name,
+        closing: { $ne: true },
         $expr: {
           $lt: [
             { $ifNull: ['$memberCount', 0] },
@@ -170,13 +178,17 @@ export class MembersService implements OnModuleInit {
     );
     if (!place) throw new ConflictException('This room is full');
     try {
+      // Leaving and coming back does not end a mute.
+      const mute = await this.mutes.findOne({ room: name, username });
       const member = await this.members.create({
         room: name,
         username,
+        mutedUntil: mute?.until,
         // Only rooms from before there were owners can be empty.
         role: (place.memberCount ?? 0) === 0 ? 'owner' : 'member',
         readUpTo: room.lastMessageId,
       });
+      await mute?.deleteOne();
       await this.notifications.removeInvite(username, name);
       await this.welcome(member);
       this.live.publicRoomsChanged();
@@ -212,7 +224,16 @@ export class MembersService implements OnModuleInit {
       );
       await this.notifications.removeInvite(username, room);
     }
+    await this.endInvitesOf(room, username, target?.role);
     if (target) await this.remove(room, username, ban ? 'banned' : 'removed');
+  }
+
+  /** Someone who may not invite any more: neither may what they sent before. */
+  private async endInvitesOf(room: string, username: string, role?: Role) {
+    await this.notifications.forgetInvitesTo(room, username);
+    if (!role || role === 'member') return;
+    // They know the secret of the link. The next admin who needs one gets a new one.
+    await this.rooms.updateOne({ name: room }, { $unset: { inviteCode: 1 } });
   }
 
   async banned(room: string, actor: string): Promise<PublicUser[]> {
@@ -237,6 +258,7 @@ export class MembersService implements OnModuleInit {
   ) {
     const target = await this.needRankOver(room, actor, username);
     if (!target) throw new NotFoundException('They are not in this room');
+    const before = target.role;
     if (role) {
       await this.need(room, actor, 'owner');
       target.role = role;
@@ -247,6 +269,9 @@ export class MembersService implements OnModuleInit {
         : undefined;
     }
     await target.save();
+    if (before === 'admin' && target.role === 'member') {
+      await this.endInvitesOf(room, username, before);
+    }
     return this.announce(target);
   }
 
@@ -255,12 +280,26 @@ export class MembersService implements OnModuleInit {
     const me = await this.need(room, actor, 'owner');
     const target = await this.needRankOver(room, actor, username);
     if (!target) throw new NotFoundException('They are not in this room');
-    // In this order the room is never without an owner.
+    // Only one of two hand-overs at the same moment finds an owner to replace.
+    const mine = { room, username: actor };
+    const { matchedCount } = await this.members.updateOne(
+      { ...mine, role: 'owner' },
+      { $set: { role: 'admin' } },
+    );
+    if (!matchedCount) {
+      throw new ConflictException('This room has a new owner already');
+    }
+    const done = await this.members.updateOne(
+      { room, username },
+      { $set: { role: 'owner' }, $unset: { mutedUntil: 1 } },
+    );
+    if (!done.matchedCount) {
+      await this.members.updateOne(mine, { $set: { role: 'owner' } });
+      throw new NotFoundException('They are not in this room');
+    }
     target.role = 'owner';
     target.mutedUntil = undefined;
-    await target.save();
     me.role = 'admin';
-    await me.save();
     await this.announce(target);
     await this.announce(me);
   }
@@ -364,8 +403,16 @@ export class MembersService implements OnModuleInit {
     username: string,
     reason: 'left' | 'removed' | 'banned',
   ) {
-    const { deletedCount } = await this.members.deleteOne({ room, username });
-    if (!deletedCount) return;
+    const member = await this.members.findOneAndDelete({ room, username });
+    if (!member) return;
+    const until = mutedUntil(member);
+    if (until) {
+      await this.mutes.updateOne(
+        { room, username },
+        { $set: { until } },
+        { upsert: true },
+      );
+    }
     await this.rooms.updateOne({ name: room }, { $inc: { memberCount: -1 } });
     await this.notifications.forgetRoom(room, username);
     this.live.toViewers(room, 'member:left', { room, username });
@@ -376,6 +423,7 @@ export class MembersService implements OnModuleInit {
   /** Shows a new member to the others and starts their live updates. */
   async welcome(member: MemberDocument) {
     this.live.subscribe(member.username, member.room);
+    this.live.showOnline(member.room, member.username);
     await this.announce(member);
   }
 

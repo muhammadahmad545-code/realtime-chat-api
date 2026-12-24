@@ -12,9 +12,7 @@ import {
   Query,
   UploadedFile,
   UseGuards,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -24,7 +22,8 @@ import {
 } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
-import { ImagesService, MAX_IMAGE_BYTES } from '../images/images.service';
+import { ImagesService } from '../images/images.service';
+import { FileUpload } from '../images/upload';
 import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
 import {
@@ -38,12 +37,7 @@ import {
   VoteDto,
 } from './dto/chat.dto';
 
-export const PictureUpload = () =>
-  UseInterceptors(
-    FileInterceptor('image', {
-      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
-    }),
-  );
+export const PictureUpload = () => FileUpload('image');
 export const PictureBody = () =>
   ApiBody({
     schema: {
@@ -92,11 +86,7 @@ export class ChatController {
   }
 
   @Post('voice')
-  @UseInterceptors(
-    FileInterceptor('voice', {
-      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
-    }),
-  )
+  @FileUpload('voice')
   @ApiBody({
     schema: {
       type: 'object',

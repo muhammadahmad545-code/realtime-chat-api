@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  OnApplicationBootstrap,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -32,6 +33,7 @@ import {
   isDirect,
   Member,
   MemberDocument,
+  Mute,
   Notify,
   Report,
   Role,
@@ -94,13 +96,14 @@ const isShown = (room: RoomDocument, { hiddenUpTo }: Member) =>
     (!hiddenUpTo || room.lastMessageId.toString() > hiddenUpTo.toString()));
 
 @Injectable()
-export class RoomsService implements OnModuleInit {
+export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
   private readonly createLimit = new RateLimiter(10, 10 * 60_000);
 
   constructor(
     @InjectModel(Room.name) private readonly rooms: Model<Room>,
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
     @InjectModel(Ban.name) private readonly bans: Model<Ban>,
+    @InjectModel(Mute.name) private readonly mutes: Model<Mute>,
     @InjectModel(Report.name) private readonly reports: Model<Report>,
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     private readonly members: MembersService,
@@ -115,6 +118,13 @@ export class RoomsService implements OnModuleInit {
 
   async onModuleInit() {
     await this.rooms.init();
+  }
+
+  /** The server may have stopped while a room was being deleted. */
+  async onApplicationBootstrap() {
+    for (const { name } of await this.rooms.find({ closing: true })) {
+      await this.erase(name);
+    }
   }
 
   async create(username: string, dto: CreateRoomDto): Promise<RoomInfo> {
@@ -234,6 +244,7 @@ export class RoomsService implements OnModuleInit {
         {
           $match: {
             visibility: { $ne: 'private' },
+            closing: { $ne: true },
             ...(text && { $or: [{ name: matches }, { description: matches }] }),
           },
         },
@@ -288,8 +299,14 @@ export class RoomsService implements OnModuleInit {
       );
     }
     const sent = Object.entries(dto).filter(([, value]) => value !== undefined);
+    const closes = room.visibility === 'public' && dto.visibility === 'private';
     room.set(Object.fromEntries(sent));
     await room.save();
+    if (closes) {
+      // Members could invite people while it was public.
+      const staff = await this.members.staffOf(name);
+      await this.notifications.forgetInvitesTo(name, { $nin: staff });
+    }
     const info = toInfo(room);
     this.live.toMembers(name, 'room:update', info);
     this.live.publicRoomsChanged();
@@ -306,7 +323,10 @@ export class RoomsService implements OnModuleInit {
 
   /** What the page behind an invitation link shows. */
   async byInvite(username: string, code: string) {
-    const room = await this.rooms.findOne({ inviteCode: code });
+    const room = await this.rooms.findOne({
+      inviteCode: code,
+      closing: { $ne: true },
+    });
     if (!room) {
       throw new NotFoundException('This invitation does not work any more');
     }
@@ -352,7 +372,9 @@ export class RoomsService implements OnModuleInit {
     });
     if (!report || !mayHandle(username, report, staff)) return;
     await report.deleteOne();
-    staff.forEach((person) => this.live.toUser(person, 'reports', { name }));
+    staff
+      .filter((person) => mayHandle(person, report, staff))
+      .forEach((person) => this.live.toUser(person, 'reports', { name }));
   }
 
   async remove(username: string, name: string) {
@@ -378,6 +400,7 @@ export class RoomsService implements OnModuleInit {
       await this.members.remove(room, username, 'left');
     }
     await this.bans.deleteMany({ username });
+    await this.mutes.deleteMany({ username });
     await this.direct.forgetBlocks(username);
   }
 
@@ -393,8 +416,9 @@ export class RoomsService implements OnModuleInit {
   }
 
   private async erase(name: string) {
-    // The room goes first, so nobody can join or write while the rest is removed.
-    await this.rooms.deleteOne({ name });
+    // First nobody can get in, last the room itself goes: if the server stops halfway, it
+    // finishes when it starts again. The name stays taken until all messages are gone.
+    await this.rooms.updateOne({ name }, { $set: { closing: true } });
     await this.memberships.deleteMany({ room: name });
     await this.live.closeRoom(name);
     const files = await this.messages
@@ -411,11 +435,15 @@ export class RoomsService implements OnModuleInit {
       ),
       this.messages.deleteMany({ room: name }),
       this.bans.deleteMany({ room: name }),
+      this.mutes.deleteMany({ room: name }),
       this.reports.deleteMany({ room: name }),
       this.notifications.forgetRoom(name),
       this.saved.forgetRoom(name),
       this.later.forgetRoom(name),
     ]);
+    // Someone who was joining in that very moment.
+    await this.memberships.deleteMany({ room: name });
+    await this.rooms.deleteOne({ name });
     this.live.publicRoomsChanged();
   }
 }

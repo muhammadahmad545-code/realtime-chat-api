@@ -1,9 +1,27 @@
+import { BadRequestException } from '@nestjs/common';
+
 /** True when MongoDB refused a write because a unique value already exists. */
-export function isDuplicateKey(error: unknown): boolean {
-  return (error as { code?: number } | null)?.code === 11000;
-}
+export const isDuplicateKey = (error: unknown) => hasCode(error, 11000);
 
 /** Finds what someone typed as plain text, so ".*" is not a pattern. */
 export function containsText(text: string): RegExp {
-  return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  // MongoDB does not accept a pattern with this character.
+  const plain = text.replaceAll('\0', '');
+  return new RegExp(plain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+}
+
+/** Says what to do when a search was stopped because it took too long. */
+export async function searching<T>(search: PromiseLike<T>): Promise<T> {
+  try {
+    return await search;
+  } catch (error) {
+    if (!hasCode(error, 50)) throw error;
+    throw new BadRequestException(
+      'This took too long, because there is so much to look through. Try a longer word',
+    );
+  }
+}
+
+function hasCode(error: unknown, code: number): boolean {
+  return (error as { code?: number } | null)?.code === code;
 }

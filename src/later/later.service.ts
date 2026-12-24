@@ -22,6 +22,7 @@ import { ChangeLaterDto, SendLaterDto } from './later.dto';
 const MAX_WAITING = 50;
 const MAX_DAYS_AHEAD = 365;
 const AT_ONCE = 100;
+const WAIT_MS = 5000;
 
 /** Messages that are sent at a time someone chose. Nobody else can see them until then. */
 @Injectable()
@@ -102,32 +103,54 @@ export class LaterService implements OnModuleInit {
 
   /** Sends everything whose time has come. */
   async sendDue() {
-    const due = await this.later
-      .find({ sendAt: { $lte: new Date() }, problem: { $exists: false } })
-      .sort({ sendAt: 1 })
-      .limit(AT_ONCE);
-    for (const { _id } of due) {
-      // It may have been changed or deleted while the others were sent.
-      const item = await this.later.findOne({
-        _id,
-        sendAt: { $lte: new Date() },
-      });
-      if (!item) continue;
-      try {
-        await this.send(item);
-      } catch (error) {
-        // Too many at once, or the database is away for a moment: next time.
-        const status = error instanceof HttpException ? error.getStatus() : 500;
-        if (status === 500) this.logger.error(error);
-        if (status === 500 || status === tooMany) continue;
-        await this.later.updateOne(
-          { _id: item._id },
-          { $set: { problem: (error as Error).message } },
-        );
-        this.live.toUser(item.username, 'later', {
-          problem: (error as Error).message,
-        });
+    for (;;) {
+      const now = new Date();
+      const due = await this.later
+        .find({
+          sendAt: { $lte: now },
+          problem: { $exists: false },
+          $or: [
+            { waitUntil: { $exists: false } },
+            { waitUntil: { $lte: now } },
+          ],
+        })
+        .sort({ sendAt: 1 })
+        .limit(AT_ONCE);
+      const waiting = new Set<string>();
+      for (const { _id, username } of due) {
+        if (waiting.has(username)) continue;
+        if (!(await this.sendOne(_id))) waiting.add(username);
       }
+      if (waiting.size) {
+        await this.later.updateMany(
+          { username: { $in: [...waiting] }, sendAt: { $lte: now } },
+          { $set: { waitUntil: new Date(Date.now() + WAIT_MS) } },
+        );
+      }
+      if (due.length < AT_ONCE) return;
+    }
+  }
+
+  /** False when this person has to wait, so the rest of theirs can wait too. */
+  private async sendOne(_id: Types.ObjectId): Promise<boolean> {
+    // It may have been changed or deleted while the others were sent.
+    const item = await this.later.findOne({
+      _id,
+      sendAt: { $lte: new Date() },
+    });
+    if (!item) return true;
+    try {
+      await this.send(item);
+      return true;
+    } catch (error) {
+      // Too many at once, or the database is away for a moment: a little later.
+      const status = error instanceof HttpException ? error.getStatus() : 500;
+      if (status === 500) this.logger.error(error);
+      if (status === 500 || status === tooMany) return false;
+      const problem = (error as Error).message;
+      await this.later.updateOne({ _id }, { $set: { problem } });
+      this.live.toUser(item.username, 'later', { problem });
+      return true;
     }
   }
 

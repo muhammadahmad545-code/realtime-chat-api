@@ -9,8 +9,10 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { containsText, isDuplicateKey } from '../common/mongo';
+import { containsText, isDuplicateKey, searching } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
+import { StorageService } from '../common/storage.service';
+import { tidy } from '../common/text';
 import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
@@ -33,6 +35,7 @@ const MAX_MENTIONS = 20;
 const SHARED_PAGE = 30;
 const EXPIRED_AT_ONCE = 200;
 const HOUR_MS = 60 * 60_000;
+const MAX_MESSAGES_PER_DAY = 3000;
 const EVERYONE = /(?<![\w@.-])@everyone(?![\w-])/i;
 /** What to look for in each part of the shared things of a room. */
 const SHARED_FILTER: Record<Shared, object> = {
@@ -57,6 +60,11 @@ export function namesIn(text: string): string[] {
 @Injectable()
 export class ChatService implements OnModuleInit {
   private readonly sendLimit = new RateLimiter(10, 10_000);
+  private readonly dayLimit = new RateLimiter(
+    MAX_MESSAGES_PER_DAY,
+    24 * HOUR_MS,
+  );
+  private readonly reportLimit = new RateLimiter(10, 10 * 60_000);
   private readonly changeLimit = new RateLimiter(40, 10_000);
   private readonly everyoneLimit = new RateLimiter(5, 10 * 60_000);
 
@@ -72,6 +80,7 @@ export class ChatService implements OnModuleInit {
     private readonly users: UsersService,
     private readonly images: ImagesService,
     private readonly saved: SavedService,
+    private readonly storage: StorageService,
     private readonly live: LiveService,
   ) {}
 
@@ -93,8 +102,16 @@ export class ChatService implements OnModuleInit {
         'You are sending messages too quickly. Wait a few seconds.',
       );
     }
+    // Not "too many requests": the website tries that again by itself.
+    if (this.dayLimit.isFull(sender)) {
+      throw new ForbiddenException(
+        'You have sent very many messages today. Please try again tomorrow',
+      );
+    }
+    await this.storage.needRoomForText();
     const { message, created } = await this.create(sender, role, dto, from);
     if (!created) return message;
+    this.dayLimit.allow(sender);
 
     this.live.toViewers(dto.room, 'message', message);
     this.live.toMembers(dto.room, 'room', {
@@ -125,7 +142,7 @@ export class ChatService implements OnModuleInit {
     dto: SendMessageDto,
     from?: Message,
   ): Promise<{ message: MessageView; created: boolean }> {
-    const content = from ? from.content : (dto.content ?? '').trim();
+    const content = from ? from.content : tidy(dto.content ?? '');
     if (!from) checkContent(content, dto);
     const earlier = await this.findSent(sender, dto.clientId);
     if (earlier) return { message: earlier, created: false };
@@ -190,15 +207,19 @@ export class ChatService implements OnModuleInit {
       throw error;
     }
 
-    const { matchedCount } = await this.rooms.updateOne(
-      { name: dto.room },
+    const before = await this.rooms.findOneAndUpdate(
+      { name: dto.room, closing: { $ne: true } },
       { $max: { lastMessageId: saved._id } },
+      { returnDocument: 'before' },
     );
-    if (!matchedCount) {
+    if (!before) {
       // The room was deleted in this very moment.
       await this.messages.deleteOne({ _id: saved._id });
       await this.removeFiles(saved);
       throw new NotFoundException(NO_ROOM);
+    }
+    if (isDirect(dto.room) && !before.lastMessageId) {
+      await this.direct.updateOnline(dto.room, sender);
     }
     const [message] = await this.views.present([saved]);
     return { message, created: true };
@@ -249,9 +270,7 @@ export class ChatService implements OnModuleInit {
       room,
       from: sender,
       messageId: new Types.ObjectId(message._id),
-      text:
-        message.content ||
-        (message.voice ? 'Sent a voice message' : 'Sent a picture'),
+      text: shortText(message),
     };
     await this.notifications.add(names.filter(isCalled), {
       ...details,
@@ -275,19 +294,32 @@ export class ChatService implements OnModuleInit {
       // People already voted on this question, or it is not your own text.
       throw new BadRequestException('This message cannot be edited');
     }
-    const content = text.trim();
+    const content = tidy(text);
     if (!content && !message.image) {
       throw new BadRequestException('A message cannot be empty');
     }
-    if (content !== message.content) {
-      message.content = content;
-      message.mentions = await this.mentionsIn(message.room, content);
-      message.everyone =
-        callsEveryone(content, message.room, role) || undefined;
-      message.editedAt = new Date();
-      await message.save();
-    }
-    return this.showChange(message, 'members');
+    if (content === message.content) return this.showChange(message, 'members');
+    const mentions = await this.mentionsIn(message.room, content);
+    const everyone = callsEveryone(content, message.room, role);
+    // Not when it was deleted in the meantime.
+    const changed = await this.change(message, {
+      $set: {
+        content,
+        editedAt: new Date(),
+        ...(mentions && { mentions }),
+        ...(everyone && { everyone }),
+      },
+      $unset: {
+        ...(!mentions && { mentions: 1 }),
+        ...(!everyone && { everyone: 1 }),
+      },
+    });
+    await this.notifications.changeText(
+      changed._id,
+      shortText(changed),
+      everyone ? undefined : (mentions ?? []),
+    );
+    return this.showChange(changed, 'members');
   }
 
   /** Your own messages, or for admins those of people with a lower role. */
@@ -404,11 +436,9 @@ export class ChatService implements OnModuleInit {
 
   async pin(username: string, id: string, pinned: boolean) {
     const message = await this.find(username, id);
-    await this.members.need(
-      message.room,
-      username,
-      isDirect(message.room) ? 'member' : 'admin',
-    );
+    if (isDirect(message.room)) {
+      await this.members.needVoice(message.room, username);
+    } else await this.members.need(message.room, username, 'admin');
     if (pinned && !message.pinnedAt) {
       const pins = await this.messages.countDocuments({
         room: message.room,
@@ -420,9 +450,11 @@ export class ChatService implements OnModuleInit {
         );
       }
     }
-    message.pinnedAt = pinned ? new Date() : undefined;
-    await message.save();
-    return this.showChange(message, 'viewers');
+    const changed = await this.change(
+      message,
+      pinned ? { $set: { pinnedAt: new Date() } } : { $unset: { pinnedAt: 1 } },
+    );
+    return this.showChange(changed, 'viewers');
   }
 
   /** Shows a message to the people who run the room. */
@@ -435,6 +467,9 @@ export class ChatService implements OnModuleInit {
     }
     if (message.sender === username) {
       throw new BadRequestException('You can delete your own message instead');
+    }
+    if (!this.reportLimit.allow(username)) {
+      throw tooFast('You are reporting many messages. Wait a few minutes.');
     }
     try {
       await this.reports.create({
@@ -452,10 +487,10 @@ export class ChatService implements OnModuleInit {
     const staff = await this.members.staffOf(message.room);
     const report = { author: message.sender, from: username };
     const said = whatItSays(message);
+    // Not the person it is about: even that there is a report is for the others only.
+    const helpers = staff.filter((name) => mayHandle(name, report, staff));
     await this.notifications.add(
-      staff.filter(
-        (name) => name !== username && mayHandle(name, report, staff),
-      ),
+      helpers.filter((name) => name !== username),
       {
         type: 'report',
         room: message.room,
@@ -464,7 +499,7 @@ export class ChatService implements OnModuleInit {
         text: reason ? `${reason}: “${said}”` : `“${said}”`,
       },
     );
-    staff.forEach((name) =>
+    helpers.forEach((name) =>
       this.live.toUser(name, 'reports', { name: message.room }),
     );
   }
@@ -532,25 +567,29 @@ export class ChatService implements OnModuleInit {
   /** The newest messages that contain the text. */
   async search(username: string, room: string, text: string) {
     await this.members.need(room, username);
-    const found = await this.messages
-      .find({ room, content: containsText(text) })
-      .sort({ _id: -1 })
-      .limit(SEARCH_LIMIT)
-      .maxTimeMS(SEARCH_MS);
+    const found = await searching(
+      this.messages
+        .find({ room, content: containsText(text) })
+        .sort({ _id: -1 })
+        .limit(SEARCH_LIMIT)
+        .maxTimeMS(SEARCH_MS),
+    );
     return this.views.present(found);
   }
 
   /** The same in all rooms and conversations this person is in. */
   async searchAll(username: string, text: string) {
     const mine = await this.memberships.find({ username });
-    const found = await this.messages
-      .find({
-        room: { $in: mine.map((member) => member.room) },
-        content: containsText(text),
-      })
-      .sort({ _id: -1 })
-      .limit(SEARCH_LIMIT)
-      .maxTimeMS(SEARCH_MS);
+    const found = await searching(
+      this.messages
+        .find({
+          room: { $in: mine.map((member) => member.room) },
+          content: containsText(text),
+        })
+        .sort({ _id: -1 })
+        .limit(SEARCH_LIMIT)
+        .maxTimeMS(SEARCH_MS),
+    );
     const rooms = await this.rooms.find({
       name: { $in: found.map((message) => message.room) },
     });
@@ -567,16 +606,18 @@ export class ChatService implements OnModuleInit {
   /** Pictures, recordings or links that were sent in a room, newest first. */
   async shared(username: string, room: string, kind: Shared, before?: string) {
     await this.members.need(room, username);
-    const found = await this.messages
-      .find({
-        room,
-        deletedAt: { $exists: false },
-        ...SHARED_FILTER[kind],
-        ...(before && { _id: { $lt: new Types.ObjectId(before) } }),
-      })
-      .sort({ _id: -1 })
-      .limit(SHARED_PAGE + 1)
-      .maxTimeMS(SEARCH_MS);
+    const found = await searching(
+      this.messages
+        .find({
+          room,
+          deletedAt: { $exists: false },
+          ...SHARED_FILTER[kind],
+          ...(before && { _id: { $lt: new Types.ObjectId(before) } }),
+        })
+        .sort({ _id: -1 })
+        .limit(SHARED_PAGE + 1)
+        .maxTimeMS(SEARCH_MS),
+    );
     return {
       messages: await this.views.present(found.slice(0, SHARED_PAGE)),
       hasMore: found.length > SHARED_PAGE,
@@ -714,6 +755,19 @@ export class ChatService implements OnModuleInit {
     return message;
   }
 
+  /** Changes a message, unless it was deleted a moment ago. */
+  private async change(message: MessageDocument, update: object) {
+    const changed = await this.messages.findOneAndUpdate(
+      { _id: message._id, deletedAt: { $exists: false } },
+      update,
+      { returnDocument: 'after' },
+    );
+    if (!changed) {
+      throw new NotFoundException('This message does not exist any more');
+    }
+    return changed;
+  }
+
   private async showChange(
     message: MessageDocument,
     to: 'members' | 'viewers',
@@ -766,6 +820,12 @@ const filesOf = (dto: SendMessageDto): Pick<Message, 'image' | 'voice'> => ({
 
 const whatItSays = ({ content, voice }: Message) =>
   content || (voice ? 'A voice message' : 'A picture');
+
+const shortText = ({
+  content,
+  voice,
+}: Pick<MessageView, 'content'> & { voice?: object | null }) =>
+  content || (voice ? 'Sent a voice message' : 'Sent a picture');
 
 /** Only the people who run a room may call everybody in it. */
 const callsEveryone = (content: string, room: string, role: Role) =>

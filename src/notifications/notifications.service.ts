@@ -128,6 +128,25 @@ export class NotificationsService implements OnModuleInit {
     await this.forget({ from, to, type: 'invite' });
   }
 
+  /** Invitations are only as good as the right to send them. */
+  async forgetInvitesTo(room: string, from: QueryFilter<Notification>['from']) {
+    await this.forget({ room, from, type: 'invite' });
+  }
+
+  /** What was edited away must not stay readable here. */
+  async changeText(messageId: Types.ObjectId, text: string, called?: string[]) {
+    if (called) {
+      await this.forget({ messageId, type: 'mention', to: { $nin: called } });
+    }
+    const filter = { messageId, type: { $in: ['mention', 'reply'] as const } };
+    const people = await this.notifications.distinct('to', filter);
+    if (!people.length) return;
+    await this.notifications.updateMany(filter, {
+      $set: { text: text.slice(0, TEXT_LENGTH) },
+    });
+    people.forEach((to) => this.live.toUser(to, 'notifications'));
+  }
+
   /** An open inbox must not go on showing what is gone. */
   private async forget(filter: QueryFilter<Notification>) {
     const people = await this.notifications.distinct('to', filter);

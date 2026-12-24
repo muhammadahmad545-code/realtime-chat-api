@@ -45,7 +45,7 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 | Mute, remove, ban, delete messages, end polls | | members | everyone |
 | Roles, private or public, size, hand over, delete | | | yes |
 
-In a direct conversation both people are members: each can pin messages, change their own, choose whether new ones disappear, and block the other. A blocked person cannot send direct messages or invitations.
+In a direct conversation both people are members: each can pin messages, change their own, choose whether new ones disappear, and block the other. A blocked person cannot send direct messages or invitations, pin, or be seen typing, and neither of the two sees whether the other is online.
 
 The rules are in one place, [members.service.ts](src/rooms/members.service.ts), and are checked again on every request. The website only hides the buttons.
 
@@ -58,7 +58,7 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 | Every socket event gets an answer (`{ ok: true, … }` or `{ ok: false, error, status }`) | The app always knows whether something worked |
 | The app gives each message its own id (`clientId`), unique per sender | Trying again after a lost connection never creates a second copy |
 | Joining counts and reserves a place in one database step | The last free place in a room cannot be given out twice |
-| A private room gives the same answer as a room that does not exist | Outsiders cannot find out which private rooms there are |
+| Opening or joining a private room gives the same answer as a room that does not exist | Outsiders are not told which private rooms there are |
 | "Seen" is one read position per person and room | Marking 500 messages as read is one small write, and unread counts come from the same record |
 | People are counted by connection | Closing one of two tabs does not show you as offline |
 | A direct conversation is stored as a private room for two without an owner | Messages, read marks, search and live events work the same, and every permission check applies |
@@ -66,6 +66,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 | A vote replaces the earlier one in a single database step | Two quick clicks can never leave two votes |
 | Forwarding copies the picture or recording, and says nothing about where it is from | Deleting one message leaves the other, and private rooms stay private |
 | A message for later gets its `clientId` when it is written, and passes all the checks of a normal message when it is sent | It is never sent twice, even after a crash, and never to a room you have left |
+| A room is closed first, then emptied, then deleted | If the server stops halfway it finishes after the restart, and nobody can take over the name with old messages in it |
+| Who is online shows in a direct conversation from the first message on | Nobody can watch someone who does not know about the conversation |
 | Times are kept in the database and checked every three seconds | Nothing is forgotten when the server restarts |
 | Recordings can be fetched in parts (HTTP ranges) | Safari does not play sound without it |
 | Room updates only go to that room's members | Less traffic, and private rooms stay private |
@@ -78,9 +80,13 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - The recovery code is random (98 bits), stored only as a hash, works once, and ends all sign-ins when used.
 - The app does not start on a live site without a strong `JWT_SECRET`.
 - Someone who is removed from a room stops getting its events on all devices immediately.
-- Uploads are checked by their real content, not their name, limited per person and day, and served in a way that cannot run as a page.
+- Uploads are checked by their real content, not their name, limited per person and day (less on an account's first day), and served in a way that cannot run as a page.
+- Only a limited number of files is in memory at one moment, coming in or going out, so slow or endless requests cannot use it up. A person can have 20 live connections.
+- When the database is nearly full, files are refused first, and messages and sign-ups only at the very end.
+- A mute stays when someone leaves and comes back. When an admin is removed, the invitations and the link they know stop working.
+- Only a bad token ends a sign-in. A database that is away for a moment does not sign anybody out.
 - Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
-- Deleting a message really removes its text, picture or recording. Deleting an account takes the name off all its messages.
+- Deleting a message really removes its text, picture or recording. The one exception is a message that was reported: the report keeps the text until it is closed, for at most 90 days. Deleting an account takes the name off all its messages.
 - Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad".
 
 ### Limits to know about
@@ -88,6 +94,7 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as the Redis adapter for Socket.IO.
 - Messages for later and disappearing messages need a running server. If a free host puts it to sleep, they are sent or deleted as soon as it wakes up.
 - Disappearing messages are gone from the database, but nobody can take back a screenshot or a forwarded copy.
+- Room names are unique, so someone who tries to make a room called `secret` learns that the name is taken, also when that room is private. They cannot see anything else about it.
 - Links to pictures and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
 - Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
 - Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
@@ -122,7 +129,7 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 
 | You send | With | |
 |---|---|---|
-| `join` | `room` | Opens a room, and joins it if it is public. Answers with `online` and `readers` (each person's last read message) |
+| `join` | `room`, `join?` | Opens a room, and joins it if it is public, unless `join` is `false`. Answers with `online` and `readers` (each person's last read message) |
 | `leave` | `room` | Closes it on this device; you stay a member |
 | `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `voiceId?` or `pollOptions?` | Answers with the saved `message` |
 | `typing` | `room`, `typing` | |
@@ -141,7 +148,20 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 
 ## Settings
 
-All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_SECRET`, `SESSION_HOURS`, `CLIENT_URL`, `TRUST_PROXY`, `AUTH_ATTEMPTS`, `REQUESTS_PER_MINUTE`.
+All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_SECRET`, `SESSION_HOURS`, `CLIENT_URL`, `TRUST_PROXY`, `AUTH_ATTEMPTS`, `REQUESTS_PER_MINUTE`, `STORAGE_MB`.
+
+### Going online
+
+| Set | To |
+|---|---|
+| `NODE_ENV` | `production` |
+| `MONGODB_URI` | The address of your database, with a user who can only use this one database |
+| `JWT_SECRET` | A new random secret (the command is in `.env.example`). Changing it signs everybody out |
+| `CLIENT_URL` | The exact address of the website, starting with `https://` |
+| `TRUST_PROXY` | The number of proxies in front of the app, `1` on most hosts. With `0` behind a proxy, all visitors share one sign-in limit; too high, and people can get around it |
+| `STORAGE_MB` | The size of your database plan |
+
+Build with `npm ci && npm run build`, start with `npm start`, and let the host check `/health`. Run one copy of the server.
 
 ## Tests
 

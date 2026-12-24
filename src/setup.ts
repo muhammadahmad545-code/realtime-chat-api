@@ -21,6 +21,8 @@ class ChatIoAdapter extends IoAdapter {
       cors: { origin: this.origins },
       // Pictures go over HTTP, so a socket message never needs to be big.
       maxHttpBufferSize: 50_000,
+      // Someone who connects but never signs in is not kept waiting around.
+      connectTimeout: 20_000,
     }) as Server;
   }
 }

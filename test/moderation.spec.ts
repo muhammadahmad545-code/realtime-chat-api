@@ -194,9 +194,12 @@ describe('running a room', () => {
     expect(body).toHaveLength(2);
     await as(chat.ann, 'delete', `${inRoom}/reports/${body[0]._id}`);
     expect((await get(`${inRoom}/reports`, chat.cat)).body).toHaveLength(2);
-    const closed = next(socket, 'reports');
+    const closed = next(await chat.t.connect(chat.cat.token), 'reports');
+    const told = collect(socket, 'reports');
     await as(chat.cat, 'delete', `${inRoom}/reports/${body[0]._id}`);
     expect(await closed).toEqual({ name: 'general' });
+    // The one it is about does not even hear that there was something.
+    expect(told).toEqual([]);
   });
 
   it('what is gone also leaves an open inbox', async () => {

@@ -8,7 +8,6 @@ import {
   IsIn,
   IsInt,
   IsMongoId,
-  IsOptional,
   IsString,
   IsUUID,
   Length,
@@ -17,7 +16,9 @@ import {
   Min,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { CanBeMissing } from '../../common/missing';
 import { IsEmoji } from '../../common/emoji';
+import { tidy } from '../../common/text';
 import { RoomDto } from '../../rooms/rooms.dto';
 import { Trim } from '../../users/users.dto';
 
@@ -27,7 +28,7 @@ export const MAX_POLL_OPTIONS = 10;
 
 export class SendMessageDto extends RoomDto {
   @ApiProperty({ example: 'Hello everyone', required: false, maxLength: 2000 })
-  @IsOptional()
+  @CanBeMissing()
   @IsString()
   @MaxLength(2000, { message: 'Messages can be up to 2000 characters' })
   content?: string;
@@ -36,19 +37,19 @@ export class SendMessageDto extends RoomDto {
     required: false,
     description: 'Id of a picture sent to POST /chat/images just before',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsUUID()
   imageId?: string;
 
   @ApiProperty({ required: false, description: 'Picture width in pixels' })
-  @IsOptional()
+  @CanBeMissing()
   @IsInt()
   @Min(1)
   @Max(20_000)
   imageWidth?: number;
 
   @ApiProperty({ required: false, description: 'Picture height in pixels' })
-  @IsOptional()
+  @CanBeMissing()
   @IsInt()
   @Min(1)
   @Max(20_000)
@@ -59,12 +60,12 @@ export class SendMessageDto extends RoomDto {
     description:
       'Id of a recording sent to POST /chat/voice just before. It is sent without text or picture.',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsUUID()
   voiceId?: string;
 
   @ApiProperty({ required: false, description: 'Length of the recording' })
-  @IsOptional()
+  @CanBeMissing()
   @IsInt()
   @Min(1)
   @Max(MAX_VOICE_SECONDS)
@@ -75,7 +76,7 @@ export class SendMessageDto extends RoomDto {
     type: [String],
     description: 'Makes this a poll; `content` is the question',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsArray()
   @ArrayMinSize(2, { message: 'A poll needs at least two answers' })
   @ArrayMaxSize(MAX_POLL_OPTIONS, {
@@ -84,7 +85,7 @@ export class SendMessageDto extends RoomDto {
   @Transform(({ value }: { value: unknown }) =>
     Array.isArray(value)
       ? value.map((text: unknown) =>
-          typeof text === 'string' ? text.trim() : text,
+          typeof text === 'string' ? tidy(text) : text,
         )
       : value,
   )
@@ -99,7 +100,7 @@ export class SendMessageDto extends RoomDto {
   pollOptions?: string[];
 
   @ApiProperty({ required: false, description: 'More than one answer allowed' })
-  @IsOptional()
+  @CanBeMissing()
   @IsBoolean()
   pollMultiple?: boolean;
 
@@ -108,7 +109,7 @@ export class SendMessageDto extends RoomDto {
     description:
       'A UUID made by the app. Sending the same one again never creates a second message.',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsUUID()
   clientId?: string;
 
@@ -116,7 +117,7 @@ export class SendMessageDto extends RoomDto {
     required: false,
     description: 'Id of the message this one answers',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsMongoId()
   replyTo?: string;
 }
@@ -166,7 +167,7 @@ export class VoteDto {
 
 export class ForwardDto extends RoomDto {
   @ApiProperty({ required: false, description: 'Like when sending a message' })
-  @IsOptional()
+  @CanBeMissing()
   @IsUUID()
   clientId?: string;
 }
@@ -188,9 +189,16 @@ export class SharedDto {
   kind: Shared;
 
   @ApiProperty({ required: false, description: 'Id of the oldest you have' })
-  @IsOptional()
+  @CanBeMissing()
   @IsMongoId()
   before?: string;
+}
+
+export class OpenRoomDto extends RoomDto {
+  /** With false it only opens when you are a member already. */
+  @CanBeMissing()
+  @IsBoolean()
+  join?: boolean;
 }
 
 export class TypingDto extends RoomDto {
@@ -214,7 +222,7 @@ export class HistoryDto {
     description:
       'Id of the oldest message you have; returns the ones before it',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsMongoId()
   before?: string;
 
@@ -222,7 +230,7 @@ export class HistoryDto {
     required: false,
     description: 'Id of the newest message you have; returns the ones after it',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsMongoId()
   after?: string;
 
@@ -230,7 +238,7 @@ export class HistoryDto {
     required: false,
     description: 'Id of a message to show together with the ones around it',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsMongoId()
   around?: string;
 }

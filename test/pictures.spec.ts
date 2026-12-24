@@ -67,7 +67,7 @@ describe('connection and pictures', () => {
     });
 
     it('are limited per person, not per network', async () => {
-      await Promise.all(Array.from({ length: 20 }, () => upload()));
+      for (let i = 0; i < 20; i++) await upload();
       await chat.t
         .http()
         .post('/chat/images')
@@ -87,7 +87,7 @@ describe('connection and pictures', () => {
         .post('/chat/images')
         .set('Authorization', bearer(chat.ann))
         .attach('image', PNG, 'a.png')
-        .expect(429);
+        .expect(403);
       await upload(chat.bob);
     });
 

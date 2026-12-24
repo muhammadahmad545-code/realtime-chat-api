@@ -1,11 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import {
-  IsISO8601,
-  IsMongoId,
-  IsOptional,
-  IsString,
-  Length,
-} from 'class-validator';
+import { IsISO8601, IsMongoId, IsString, Length } from 'class-validator';
+import { CanBeMissing } from '../common/missing';
 import { RoomDto } from '../rooms/rooms.dto';
 import { Trim } from '../users/users.dto';
 
@@ -26,14 +21,14 @@ export class SendLaterDto extends RoomDto {
 
 export class ChangeLaterDto {
   @ApiProperty({ required: false, maxLength: 2000 })
-  @IsOptional()
+  @CanBeMissing()
   @Trim()
   @IsString()
   @Length(1, 2000, { message: LENGTH })
   content?: string;
 
   @ApiProperty({ required: false })
-  @IsOptional()
+  @CanBeMissing()
   @IsISO8601({ strict: true }, { message: TIME })
   sendAt?: string;
 }

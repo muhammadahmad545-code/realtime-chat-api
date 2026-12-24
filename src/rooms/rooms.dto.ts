@@ -5,7 +5,6 @@ import {
   IsIn,
   IsInt,
   IsMongoId,
-  IsOptional,
   IsString,
   Matches,
   Max,
@@ -13,6 +12,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { CanBeMissing } from '../common/missing';
 import { IsEmoji } from '../common/emoji';
 import { Trim } from '../users/users.dto';
 import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
@@ -33,7 +33,7 @@ export class RoomDto {
 
 export class ChangeRoomDto {
   @ApiProperty({ required: false, maxLength: 200 })
-  @IsOptional()
+  @CanBeMissing()
   @Trim()
   @IsString()
   @MaxLength(200, { message: 'A description can be up to 200 characters' })
@@ -46,12 +46,12 @@ export class ChangeRoomDto {
   icon?: string;
 
   @ApiProperty({ required: false, enum: ['public', 'private'] })
-  @IsOptional()
+  @CanBeMissing()
   @IsIn(['public', 'private'])
   visibility?: 'public' | 'private';
 
   @ApiProperty({ required: false, minimum: 2, maximum: MAX_MEMBERS })
-  @IsOptional()
+  @CanBeMissing()
   @IsInt({ message: 'The limit must be a whole number' })
   @Min(2, { message: 'A room needs space for at least 2 people' })
   @Max(MAX_MEMBERS, { message: `A room can have up to ${MAX_MEMBERS} people` })
@@ -89,7 +89,7 @@ export class RoomReportDto extends RoomDto {
 
 export class ChangeMemberDto {
   @ApiProperty({ required: false, enum: ['member', 'admin'] })
-  @IsOptional()
+  @CanBeMissing()
   @IsIn(['member', 'admin'])
   role?: 'member' | 'admin';
 
@@ -97,7 +97,7 @@ export class ChangeMemberDto {
     required: false,
     description: 'Minutes during which they may read but not write; 0 ends it',
   })
-  @IsOptional()
+  @CanBeMissing()
   @IsInt()
   @Min(0)
   @Max(7 * 24 * 60)
@@ -106,19 +106,19 @@ export class ChangeMemberDto {
 
 export class RemoveMemberDto {
   @ApiProperty({ required: false, description: 'Also stop them coming back' })
-  @IsOptional()
+  @CanBeMissing()
   @IsBooleanString()
   ban?: string;
 }
 
 export class MyRoomDto {
   @ApiProperty({ required: false, enum: NOTIFY })
-  @IsOptional()
+  @CanBeMissing()
   @IsIn(NOTIFY)
   notify?: Notify;
 
   @ApiProperty({ required: false, description: 'Keep above your other chats' })
-  @IsOptional()
+  @CanBeMissing()
   @IsBoolean()
   top?: boolean;
 }
@@ -137,7 +137,7 @@ export class InviteCodeDto {
 
 export class ReportDto {
   @ApiProperty({ required: false, maxLength: 300 })
-  @IsOptional()
+  @CanBeMissing()
   @Trim()
   @IsString()
   @MaxLength(300, { message: 'A reason can be up to 300 characters' })
