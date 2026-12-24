@@ -6,23 +6,14 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  Matches,
+  Length,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
-
-export const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
-
-export class RoomDto {
-  @ApiProperty({ example: 'general' })
-  @IsString()
-  @Matches(ROOM_NAME, {
-    message:
-      'Room names use small letters, numbers and dashes, up to 30 characters',
-  })
-  room: string;
-}
+import { IsEmoji } from '../../common/emoji';
+import { RoomDto } from '../../rooms/rooms.dto';
+import { Trim } from '../../users/users.dto';
 
 export class SendMessageDto extends RoomDto {
   @ApiProperty({ example: 'Hello everyone', required: false, maxLength: 2000 })
@@ -61,6 +52,51 @@ export class SendMessageDto extends RoomDto {
   @IsOptional()
   @IsUUID()
   clientId?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Id of the message this one answers',
+  })
+  @IsOptional()
+  @IsMongoId()
+  replyTo?: string;
+}
+
+export class MessageIdDto {
+  @IsMongoId()
+  id: string;
+}
+
+export class EditMessageDto {
+  @ApiProperty({ maxLength: 2000 })
+  @IsString()
+  @MaxLength(2000, { message: 'Messages can be up to 2000 characters' })
+  content: string;
+}
+
+export class ReactDto {
+  @ApiProperty({ example: '👍' })
+  @IsString()
+  @IsEmoji()
+  emoji: string;
+
+  @ApiProperty({ description: 'false takes your reaction back' })
+  @IsBoolean()
+  on: boolean;
+}
+
+export class PinDto {
+  @ApiProperty()
+  @IsBoolean()
+  pinned: boolean;
+}
+
+export class SearchMessagesDto {
+  @ApiProperty({ minLength: 2, maxLength: 60 })
+  @Trim()
+  @IsString()
+  @Length(2, 60, { message: 'Search for 2 to 60 characters' })
+  q: string;
 }
 
 export class TypingDto extends RoomDto {
@@ -82,4 +118,20 @@ export class HistoryDto {
   @IsOptional()
   @IsMongoId()
   before?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Id of the newest message you have; returns the ones after it',
+  })
+  @IsOptional()
+  @IsMongoId()
+  after?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Id of a message to show together with the ones around it',
+  })
+  @IsOptional()
+  @IsMongoId()
+  around?: string;
 }

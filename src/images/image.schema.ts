@@ -18,9 +18,18 @@ export class Image {
   @Prop({ required: true })
   owner: string;
 
+  /** In bytes. */
+  @Prop({ default: 0 })
+  size: number;
+
+  @Prop({ type: Date, default: () => new Date() })
+  createdAt: Date;
+
   /** Set while a picture is uploaded but not used yet. MongoDB then removes it by itself. */
   @Prop({ type: Date, expires: 0 })
   expiresAt?: Date;
 }
 
 export const ImageSchema = SchemaFactory.createForClass(Image);
+// For the daily limit per person.
+ImageSchema.index({ owner: 1, createdAt: -1 });

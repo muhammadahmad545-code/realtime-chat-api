@@ -1,0 +1,240 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { AuthGuard, Me } from '../auth/auth.guard';
+import { ChatService } from '../chat/chat.service';
+import { SearchMessagesDto } from '../chat/dto/chat.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { SearchDto } from '../users/users.dto';
+import { MembersService } from './members.service';
+import {
+  ChangeMemberDto,
+  ChangeRoomDto,
+  CreateRoomDto,
+  InviteCodeDto,
+  NotifyDto,
+  RemoveMemberDto,
+  RoomDto,
+  RoomMemberDto,
+  RoomReportDto,
+  UsernameDto,
+} from './rooms.dto';
+import { RoomsService } from './rooms.service';
+
+const LimitSearches = () => Throttle({ default: { ttl: 60_000, limit: 60 } });
+
+@ApiTags('Rooms')
+@ApiBearerAuth()
+@Controller()
+@UseGuards(ThrottlerGuard, AuthGuard)
+export class RoomsController {
+  constructor(
+    private readonly rooms: RoomsService,
+    private readonly members: MembersService,
+    private readonly chat: ChatService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  @Get('rooms')
+  @ApiOperation({
+    summary: 'Your rooms, with the last message and unread count',
+  })
+  mine(@Me() me: string) {
+    return this.rooms.mine(me);
+  }
+
+  @Post('rooms')
+  @ApiOperation({ summary: 'Make a room; you become its owner' })
+  create(@Me() me: string, @Body() dto: CreateRoomDto) {
+    return this.rooms.create(me, dto);
+  }
+
+  @Get('discover')
+  @LimitSearches()
+  @ApiOperation({ summary: 'Public rooms, by activity or by search text' })
+  discover(@Me() me: string, @Query() { q }: SearchDto) {
+    return this.rooms.discover(me, q);
+  }
+
+  @Get('invites/:code')
+  @ApiOperation({ summary: 'The room behind an invitation link' })
+  invitation(@Me() me: string, @Param() { code }: InviteCodeDto) {
+    return this.rooms.byInvite(me, code);
+  }
+
+  @Post('invites/:code')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Join with an invitation link' })
+  accept(@Me() me: string, @Param() { code }: InviteCodeDto) {
+    return this.rooms.joinByInvite(me, code);
+  }
+
+  @Get('rooms/:room')
+  @ApiOperation({ summary: 'A room and the people in it' })
+  details(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.rooms.details(me, room);
+  }
+
+  @Patch('rooms/:room')
+  @ApiOperation({
+    summary: 'Change a room',
+    description:
+      'Admins can change the description and icon, the owner everything.',
+  })
+  change(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Body() dto: ChangeRoomDto,
+  ) {
+    return this.rooms.change(me, room, dto);
+  }
+
+  @Delete('rooms/:room')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Delete a room with all its messages (owner)' })
+  remove(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.rooms.remove(me, room);
+  }
+
+  @Post('rooms/:room/join')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Join a public room, or one you are invited to' })
+  async join(@Me() me: string, @Param() { room }: RoomDto) {
+    await this.members.join(room, me);
+  }
+
+  @Post('rooms/:room/leave')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Leave a room' })
+  leave(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.members.leave(room, me);
+  }
+
+  @Patch('rooms/:room/me')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Which messages to be told about' })
+  notify(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Body() { notify }: NotifyDto,
+  ) {
+    return this.members.setNotify(room, me, notify);
+  }
+
+  @Patch('rooms/:room/members/:username')
+  @ApiOperation({ summary: 'Change a role (owner) or mute someone (admins)' })
+  changeMember(
+    @Me() me: string,
+    @Param() { room, username }: RoomMemberDto,
+    @Body() dto: ChangeMemberDto,
+  ) {
+    return this.members.change(room, me, username, dto);
+  }
+
+  @Delete('rooms/:room/members/:username')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Remove someone, with ban=true for good (admins)' })
+  kick(
+    @Me() me: string,
+    @Param() { room, username }: RoomMemberDto,
+    @Query() { ban }: RemoveMemberDto,
+  ) {
+    return this.members.kick(room, me, username, ban === 'true');
+  }
+
+  @Post('rooms/:room/owner')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Make someone else the owner' })
+  handOver(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Body() { username }: UsernameDto,
+  ) {
+    return this.members.handOver(room, me, username);
+  }
+
+  @Get('rooms/:room/bans')
+  @ApiOperation({ summary: 'People who may not come back (admins)' })
+  bans(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.members.banned(room, me);
+  }
+
+  @Delete('rooms/:room/bans/:username')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Let someone back in (admins)' })
+  unban(@Me() me: string, @Param() { room, username }: RoomMemberDto) {
+    return this.members.unban(room, me, username);
+  }
+
+  @Get('rooms/:room/invite')
+  @ApiOperation({ summary: 'The code of the invitation link (admins)' })
+  inviteCode(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.members.inviteCode(room, me);
+  }
+
+  @Post('rooms/:room/invite')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Make a new link; the old one stops working' })
+  renewInvite(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.members.inviteCode(room, me, true);
+  }
+
+  @Post('rooms/:room/invitations')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Invite one person by username' })
+  invite(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Body() { username }: UsernameDto,
+  ) {
+    return this.members.invite(room, me, username);
+  }
+
+  @Delete('rooms/:room/invitations/me')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Turn down an invitation' })
+  decline(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.notifications.removeInvite(me, room);
+  }
+
+  @Get('rooms/:room/pins')
+  @ApiOperation({ summary: 'Pinned messages' })
+  pins(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.chat.pins(me, room);
+  }
+
+  @Get('rooms/:room/search')
+  @LimitSearches()
+  @ApiOperation({ summary: 'Find messages by text' })
+  search(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Query() { q }: SearchMessagesDto,
+  ) {
+    return this.chat.search(me, room, q);
+  }
+
+  @Get('rooms/:room/reports')
+  @ApiOperation({ summary: 'Reported messages (admins)' })
+  reports(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.rooms.reportsIn(me, room);
+  }
+
+  @Delete('rooms/:room/reports/:id')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Close a report (admins)' })
+  closeReport(@Me() me: string, @Param() { room, id }: RoomReportDto) {
+    return this.rooms.closeReport(me, room, id);
+  }
+}

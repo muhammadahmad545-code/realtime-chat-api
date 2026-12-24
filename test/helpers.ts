@@ -1,6 +1,8 @@
+import { getConnectionToken } from '@nestjs/mongoose';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
+import { Connection } from 'mongoose';
 import { AddressInfo } from 'net';
 import { io, Socket } from 'socket.io-client';
 import request from 'supertest';
@@ -19,9 +21,16 @@ export const PNG = Buffer.from(
 export interface Account {
   username: string;
   token: string;
+  code: string;
 }
 
-/** The whole app on a free port with its own empty database. */
+/**
+ * One database per test file, emptied for every app. Making a new one each time would
+ * mean building all the indexes again, which is slow.
+ */
+const DATABASE = `test-${randomUUID()}`;
+
+/** The whole app on a free port with an empty database. */
 export async function startApp(env: Record<string, string> = {}) {
   Object.assign(process.env, {
     NODE_ENV: 'test',
@@ -32,13 +41,17 @@ export async function startApp(env: Record<string, string> = {}) {
     ...env,
   });
   const uri = new URL(process.env.TEST_MONGO_URI!);
-  uri.pathname = `/test-${randomUUID()}`;
+  uri.pathname = `/${DATABASE}`;
   process.env.MONGODB_URI = uri.toString();
 
   const module = await Test.createTestingModule({
     imports: [AppModule],
   }).compile();
   const app = module.createNestApplication<NestExpressApplication>();
+  const { db } = app.get<Connection>(getConnectionToken());
+  await Promise.all(
+    (await db!.collections()).map((collection) => collection.deleteMany({})),
+  );
   setupApp(app);
   await app.listen(0, '127.0.0.1');
   const { port } = app.getHttpServer().address() as AddressInfo;
@@ -55,7 +68,11 @@ export async function startApp(env: Record<string, string> = {}) {
         .post('/auth/register')
         .send({ username, password: PASSWORD })
         .expect(201);
-      return { username, token: res.body.access_token };
+      return {
+        username,
+        token: res.body.access_token,
+        code: res.body.recoveryCode,
+      };
     },
 
     /** A live connection. Rejects when the server refuses it. */
@@ -110,31 +127,46 @@ export function collect<T = any>(socket: Socket, event: string): T[] {
   return received;
 }
 
-/** Two people in a new app for every test, so limits and online lists start empty. */
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
+
+/** People in a new app for every test, so limits and online lists start empty. */
 export function useChat() {
-  const chat = {} as { t: TestApp; ann: Account; bob: Account };
+  const chat = {} as { t: TestApp; ann: Account; bob: Account; cat: Account };
 
   beforeEach(async () => {
     chat.t = await startApp();
-    [chat.ann, chat.bob] = await Promise.all([
+    [chat.ann, chat.bob, chat.cat] = await Promise.all([
       chat.t.register('ann'),
       chat.t.register('bob'),
+      chat.t.register('cat'),
     ]);
   });
   afterEach(() => chat.t.stop());
 
+  /** A request as someone. */
+  const as = (who: Account, method: Method, path: string, body?: object) => {
+    const call = chat.t.http()[method](path).set('Authorization', bearer(who));
+    return body ? call.send(body) : call;
+  };
   return {
     chat,
-    get: (path: string, as = chat.ann) =>
-      chat.t.http().get(path).set('Authorization', bearer(as)),
-    send: (body: object, as = chat.ann) =>
-      chat.t
-        .http()
-        .post('/chat/send')
-        .set('Authorization', bearer(as))
-        .send(body),
-    enter: async (as: Account, room = 'general') => {
-      const socket = await chat.t.connect(as.token);
+    as,
+    get: (path: string, who = chat.ann) => as(who, 'get', path),
+    send: (body: object, who = chat.ann) => as(who, 'post', '/chat/send', body),
+    /** Ann makes a room; the others join it. */
+    makeRoom: async (name: string, others: Account[] = [], extra = {}) => {
+      await as(chat.ann, 'post', '/rooms', { name, ...extra }).expect(201);
+      for (const other of others) {
+        if ('visibility' in extra) {
+          await as(chat.ann, 'post', `/rooms/${name}/invitations`, {
+            username: other.username,
+          }).expect(204);
+        }
+        await as(other, 'post', `/rooms/${name}/join`).expect(204);
+      }
+    },
+    enter: async (who: Account, room = 'general') => {
+      const socket = await chat.t.connect(who.token);
       return { socket, joined: await ask(socket, 'join', { room }) };
     },
   };

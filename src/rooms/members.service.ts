@@ -1,0 +1,369 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { randomBytes } from 'crypto';
+import { Model } from 'mongoose';
+import { isDuplicateKey } from '../common/mongo';
+import { RateLimiter } from '../common/rate-limiter';
+import { LiveService } from '../live/live.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { PublicUser, UsersService } from '../users/users.service';
+import { ChangeMemberDto } from './rooms.dto';
+import {
+  Ban,
+  MAX_MEMBERS,
+  Member,
+  MemberDocument,
+  Notify,
+  rank,
+  Role,
+  Room,
+} from './rooms.schemas';
+
+/** The same answer for a missing and a private room, so private rooms stay hidden. */
+export const NO_ROOM = 'This room does not exist, or it is private';
+const MAX_ROOMS_PER_PERSON = 200;
+
+export interface MemberView {
+  user: PublicUser;
+  role: Role;
+  mutedUntil: string | null;
+  online: boolean;
+}
+
+export const mutedUntil = (member: Member) =>
+  member.mutedUntil && member.mutedUntil.getTime() > Date.now()
+    ? member.mutedUntil
+    : null;
+
+/** Who is in a room and what they may do there. Every permission check is here. */
+@Injectable()
+export class MembersService implements OnModuleInit {
+  private readonly inviteLimit = new RateLimiter(20, 10 * 60_000);
+
+  constructor(
+    @InjectModel(Room.name) private readonly rooms: Model<Room>,
+    @InjectModel(Member.name) private readonly members: Model<Member>,
+    @InjectModel(Ban.name) private readonly bans: Model<Ban>,
+    private readonly users: UsersService,
+    private readonly notifications: NotificationsService,
+    private readonly live: LiveService,
+  ) {}
+
+  async onModuleInit() {
+    await Promise.all([this.members.init(), this.bans.init()]);
+  }
+
+  // ---- Permission checks ----
+
+  /** Throws unless this person is in the room, with at least the given role. */
+  async need(
+    room: string,
+    username: string,
+    role: Role = 'member',
+  ): Promise<MemberDocument> {
+    const member = await this.members.findOne({ room, username });
+    if (!member) {
+      const isPublic = await this.rooms.exists({
+        name: room,
+        visibility: { $ne: 'private' },
+      });
+      if (!isPublic) throw new NotFoundException(NO_ROOM);
+      throw new ForbiddenException('Join the room first');
+    }
+    if (rank(member.role) < rank(role)) {
+      throw new ForbiddenException(
+        role === 'owner'
+          ? 'Only the owner of the room can do this'
+          : 'Only the owner and admins of the room can do this',
+      );
+    }
+    return member;
+  }
+
+  /** Throws when this person may only read for now. */
+  async needVoice(room: string, username: string) {
+    const member = await this.need(room, username);
+    if (mutedUntil(member)) {
+      throw new ForbiddenException('You are muted in this room for now');
+    }
+    return member;
+  }
+
+  /** Throws unless `actor` ranks above `username`. Someone who has left ranks lowest. */
+  async needRankOver(room: string, actor: string, username: string) {
+    const [me, them] = await Promise.all([
+      this.need(room, actor, 'admin'),
+      this.members.findOne({ room, username }),
+    ]);
+    if (actor === username || rank(me.role) <= rank(them?.role ?? 'member')) {
+      throw new ForbiddenException(
+        'You can only do this to people with a lower role than yours',
+      );
+    }
+    return them;
+  }
+
+  // ---- Coming and going ----
+
+  /**
+   * Makes someone a member. Public rooms are open; a private room needs its link code
+   * or an invitation. Does nothing for people who are already in.
+   */
+  async join(name: string, username: string, code?: string) {
+    const room = await this.rooms.findOne({ name }).select('+inviteCode');
+    if (!room) throw new NotFoundException(NO_ROOM);
+    const already = await this.members.findOne({ room: name, username });
+    if (already) return already;
+
+    if (room.visibility === 'private') {
+      const allowed =
+        (code && code === room.inviteCode) ||
+        (await this.notifications.isInvited(username, name));
+      if (!allowed) throw new NotFoundException(NO_ROOM);
+    }
+    if (await this.bans.exists({ room: name, username })) {
+      throw new ForbiddenException('You were removed from this room');
+    }
+    const joined = await this.members.countDocuments({ username });
+    if (joined >= MAX_ROOMS_PER_PERSON) {
+      throw new ConflictException('You are in too many rooms. Leave one first');
+    }
+
+    // Counting and adding in one step: the last free place cannot be given out twice.
+    const place = await this.rooms.findOneAndUpdate(
+      {
+        name,
+        $expr: {
+          $lt: [
+            { $ifNull: ['$memberCount', 0] },
+            { $ifNull: ['$capacity', MAX_MEMBERS] },
+          ],
+        },
+      },
+      { $inc: { memberCount: 1 } },
+    );
+    if (!place) throw new ConflictException('This room is full');
+    try {
+      const member = await this.members.create({
+        room: name,
+        username,
+        // Only rooms from before there were owners can be empty.
+        role: (place.memberCount ?? 0) === 0 ? 'owner' : 'member',
+        readUpTo: room.lastMessageId,
+      });
+      await this.notifications.removeInvite(username, name);
+      await this.welcome(member);
+      return member;
+    } catch (error) {
+      await this.rooms.updateOne({ name }, { $inc: { memberCount: -1 } });
+      if (isDuplicateKey(error)) return this.need(name, username);
+      throw error;
+    }
+  }
+
+  async leave(room: string, username: string) {
+    const member = await this.need(room, username);
+    if (member.role === 'owner') {
+      throw new BadRequestException(
+        'You own this room. Make someone else the owner first, or delete it',
+      );
+    }
+    await this.remove(room, username, 'left');
+  }
+
+  async kick(room: string, actor: string, username: string, ban: boolean) {
+    username = (await this.users.byUsername(username)).username;
+    const target = await this.needRankOver(room, actor, username);
+    if (ban) {
+      await this.bans.updateOne(
+        { room, username },
+        { $setOnInsert: { by: actor, createdAt: new Date() } },
+        { upsert: true },
+      );
+      await this.notifications.removeInvite(username, room);
+    }
+    if (target) await this.remove(room, username, ban ? 'banned' : 'removed');
+  }
+
+  async banned(room: string, actor: string): Promise<PublicUser[]> {
+    await this.need(room, actor, 'admin');
+    const bans = await this.bans.find({ room }).sort({ createdAt: -1 });
+    const people = await this.users.publicOf(bans.map((ban) => ban.username));
+    return [...people.values()];
+  }
+
+  async unban(room: string, actor: string, username: string) {
+    await this.need(room, actor, 'admin');
+    await this.bans.deleteOne({ room, username });
+  }
+
+  // ---- Roles, muting and settings ----
+
+  async change(
+    room: string,
+    actor: string,
+    username: string,
+    { role, muteMinutes }: ChangeMemberDto,
+  ) {
+    const target = await this.needRankOver(room, actor, username);
+    if (!target) throw new NotFoundException('They are not in this room');
+    if (role) {
+      await this.need(room, actor, 'owner');
+      target.role = role;
+    }
+    if (muteMinutes !== undefined) {
+      target.mutedUntil = muteMinutes
+        ? new Date(Date.now() + muteMinutes * 60_000)
+        : undefined;
+    }
+    await target.save();
+    return this.announce(target);
+  }
+
+  /** The old owner stays as an admin. */
+  async handOver(room: string, actor: string, username: string) {
+    const me = await this.need(room, actor, 'owner');
+    const target = await this.needRankOver(room, actor, username);
+    if (!target) throw new NotFoundException('They are not in this room');
+    // In this order the room is never without an owner.
+    target.role = 'owner';
+    target.mutedUntil = undefined;
+    await target.save();
+    me.role = 'admin';
+    await me.save();
+    await this.announce(target);
+    await this.announce(me);
+  }
+
+  /** When an owner's account goes away: the most senior person takes over. */
+  async findHeir(room: string, owner: string): Promise<string | undefined> {
+    const others = { room, username: { $ne: owner } };
+    const heir =
+      (await this.members
+        .findOne({ ...others, role: 'admin' })
+        .sort({ joinedAt: 1 })) ??
+      (await this.members.findOne(others).sort({ joinedAt: 1 }));
+    return heir?.username;
+  }
+
+  async setNotify(room: string, username: string, notify: Notify) {
+    const member = await this.need(room, username);
+    member.notify = notify;
+    await member.save();
+    this.live.toUser(username, 'rooms');
+  }
+
+  // ---- Invitations ----
+
+  /** The secret of the invitation link. `renew` makes the old link stop working. */
+  async inviteCode(room: string, actor: string, renew = false) {
+    await this.need(room, actor, 'admin');
+    const found = await this.rooms
+      .findOne({ name: room })
+      .select('+inviteCode');
+    if (found?.inviteCode && !renew) return { code: found.inviteCode };
+    const code = randomBytes(16).toString('base64url');
+    await this.rooms.updateOne({ name: room }, { $set: { inviteCode: code } });
+    return { code };
+  }
+
+  async invite(room: string, actor: string, username: string) {
+    const isPrivate = await this.rooms.exists({
+      name: room,
+      visibility: 'private',
+    });
+    await this.need(room, actor, isPrivate ? 'admin' : 'member');
+    if (!this.inviteLimit.allow(actor)) {
+      throw new HttpException(
+        'You are sending many invitations. Wait a few minutes.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    username = (await this.users.byUsername(username)).username;
+    if (await this.members.exists({ room, username })) {
+      throw new ConflictException('They are already in this room');
+    }
+    if (await this.bans.exists({ room, username })) {
+      throw new ConflictException(
+        'They are not allowed back in. Allow them again in the room settings first',
+      );
+    }
+    await this.notifications.invite(username, room, actor);
+  }
+
+  // ---- Reading ----
+
+  roomsOf(username: string) {
+    return this.members.find({ username });
+  }
+
+  async list(room: string): Promise<MemberView[]> {
+    const members = await this.members.find({ room });
+    const people = await this.users.publicOf(members.map((m) => m.username));
+    const online = new Set(this.live.presence.in(room));
+    return members
+      .filter((member) => people.has(member.username))
+      .map((member) => ({
+        user: people.get(member.username)!,
+        role: member.role,
+        mutedUntil: mutedUntil(member)?.toISOString() ?? null,
+        online: online.has(member.username),
+      }));
+  }
+
+  /** Members among these names, whatever their capital letters. */
+  async among(room: string, usernames: string[]): Promise<MemberDocument[]> {
+    if (!usernames.length) return [];
+    const people = await this.users.publicOf(usernames);
+    return this.members.find({ room, username: { $in: [...people.keys()] } });
+  }
+
+  async staffOf(room: string): Promise<string[]> {
+    const staff = await this.members.find({ room, role: { $ne: 'member' } });
+    return staff.map((member) => member.username);
+  }
+
+  /** Takes someone out, in the database first and then on all their devices. */
+  async remove(
+    room: string,
+    username: string,
+    reason: 'left' | 'removed' | 'banned',
+  ) {
+    const { deletedCount } = await this.members.deleteOne({ room, username });
+    if (!deletedCount) return;
+    await this.rooms.updateOne({ name: room }, { $inc: { memberCount: -1 } });
+    await this.notifications.forgetRoom(room, username);
+    this.live.toViewers(room, 'member:left', { room, username });
+    await this.live.drop(username, room, reason);
+  }
+
+  /** Shows a new member to the others and starts their live updates. */
+  async welcome(member: MemberDocument) {
+    this.live.subscribe(member.username, member.room);
+    await this.announce(member);
+  }
+
+  private async announce(member: MemberDocument): Promise<MemberView> {
+    const { room, username } = member;
+    const people = await this.users.publicOf([username]);
+    const view: MemberView = {
+      user: people.get(username)!,
+      role: member.role,
+      mutedUntil: mutedUntil(member)?.toISOString() ?? null,
+      online: this.live.presence.in(room).includes(username),
+    };
+    this.live.toViewers(room, 'member', { room, member: view });
+    // Their own role or mute shows in their room list data.
+    this.live.toUser(username, 'rooms');
+    return view;
+  }
+}

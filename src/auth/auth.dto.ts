@@ -1,6 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, Length, Matches, MaxLength } from 'class-validator';
 
+// bcrypt only reads the first 72 bytes.
+const NewPassword = () =>
+  Length(8, 72, { message: 'Password must be 8 to 72 characters' });
+
 export class RegisterDto {
   @ApiProperty({ example: 'ahmad' })
   @IsString()
@@ -10,10 +14,9 @@ export class RegisterDto {
   })
   username: string;
 
-  // bcrypt only reads the first 72 characters.
   @ApiProperty({ example: 'a long password', minLength: 8, maxLength: 72 })
   @IsString()
-  @Length(8, 72, { message: 'Password must be 8 to 72 characters' })
+  @NewPassword()
   password: string;
 }
 
@@ -27,4 +30,36 @@ export class LoginDto {
   @IsString()
   @MaxLength(200)
   password: string;
+}
+
+export class RecoverDto {
+  @ApiProperty({ example: 'ahmad' })
+  @IsString()
+  @MaxLength(100)
+  username: string;
+
+  @ApiProperty({ example: 'K7QXM-2PBNA-9WFRT-HC4VD' })
+  @IsString()
+  @MaxLength(60)
+  code: string;
+
+  @ApiProperty({ description: 'The new password' })
+  @IsString()
+  @NewPassword()
+  password: string;
+}
+
+/** Asked again before anything that could lock the owner out. */
+export class ConfirmDto {
+  @ApiProperty({ description: 'Your current password' })
+  @IsString()
+  @MaxLength(200)
+  password: string;
+}
+
+export class ChangePasswordDto extends ConfirmDto {
+  @ApiProperty()
+  @IsString()
+  @NewPassword()
+  newPassword: string;
 }

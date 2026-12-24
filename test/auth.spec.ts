@@ -3,6 +3,7 @@ import {
   Account,
   bearer,
   JWT_SECRET,
+  next,
   PASSWORD,
   PNG,
   startApp,
@@ -27,7 +28,14 @@ describe('accounts', () => {
   it('signs up, and never sends back the password or its hash', async () => {
     const res = await register({ username: 'Bob', password: PASSWORD });
     expect(res.status).toBe(201);
-    expect(res.body.user).toEqual({ username: 'Bob', avatar: null });
+    expect(res.body.user).toEqual({
+      username: 'Bob',
+      name: 'Bob',
+      avatar: null,
+      status: '',
+      bio: '',
+      since: expect.any(String),
+    });
     expect(JSON.stringify(res.body)).not.toMatch(/\$2|password/i);
     expect((await me(res.body.access_token)).body.username).toBe('Bob');
   });
@@ -35,8 +43,8 @@ describe('accounts', () => {
   it('signs in, ignoring capital letters in the name', async () => {
     const res = await login({ username: 'ANN', password: PASSWORD });
     expect(res.status).toBe(200);
-    expect(res.body.user).toEqual({ username: 'ann', avatar: null });
-    expect(JSON.stringify(res.body)).not.toMatch(/\$2|password/i);
+    expect(res.body.user.username).toBe('ann');
+    expect(JSON.stringify(res.body)).not.toMatch(/\$2|password|recovery/i);
   });
 
   it('gives the same answer for a wrong password and an unknown name', async () => {
@@ -66,6 +74,8 @@ describe('accounts', () => {
       'a password bcrypt would cut',
       { username: 'carl', password: 'x'.repeat(73) },
     ],
+    ['a well-known password', { username: 'carl', password: 'password123' }],
+    ['the name as password', { username: 'carlos99', password: 'carlos99' }],
     ['a short name', { username: 'ab', password: PASSWORD }],
     ['HTML in the name', { username: '<b>carl</b>', password: PASSWORD }],
     ['no password', { username: 'carl' }],
@@ -81,16 +91,107 @@ describe('accounts', () => {
   });
 
   it('refuses missing, forged and expired tokens', async () => {
-    const forge = (secret: string, expiresIn: number) =>
-      new JwtService({ secret }).sign(
-        { sub: new JwtService().decode<{ sub: string }>(ann.token).sub },
-        { expiresIn },
-      );
+    const { sub, sid } = new JwtService().decode<Record<string, string>>(
+      ann.token,
+    );
+    const forge = (secret: string, expiresIn: number, session = sid) =>
+      new JwtService({ secret }).sign({ sub, sid: session }, { expiresIn });
     await t.http().get('/auth/me').expect(401);
     // The secret that used to be written in this project's public code.
     await me(forge('ThisIsMySuperSecretKey123!@#', 60)).expect(401);
     await me(forge(JWT_SECRET, -1)).expect(401);
+    await me(forge(JWT_SECRET, 60, 'unknown')).expect(401);
     await me(forge(JWT_SECRET, 60)).expect(200);
+  });
+
+  describe('sessions', () => {
+    const as = (token: string, method: 'get' | 'post' | 'delete', path = '') =>
+      t.http()[method](`/auth/${path}`).set('Authorization', `Bearer ${token}`);
+    const again = async (username: string, password = PASSWORD) =>
+      (await login({ username, password })).body.access_token as string;
+
+    it('signing out makes the token useless', async () => {
+      const token = await again('ann');
+      await as(token, 'post', 'logout').expect(204);
+      await me(token).expect(401);
+      await me(ann.token).expect(200);
+    });
+
+    it('are listed and can be ended one by one, cutting live connections', async () => {
+      const { token } = await t.register('sam');
+      const phone = await again('sam');
+      const socket = await t.connect(phone);
+      const { body } = await as(token, 'get', 'sessions');
+      expect(body).toHaveLength(2);
+      expect(body.filter((s: any) => s.current)).toHaveLength(1);
+      const other = body.find((s: any) => !s.current).id as string;
+
+      await as(ann.token, 'delete', `sessions/${other}`).expect(204);
+      await me(phone).expect(200);
+
+      const cut = next(socket, 'disconnect');
+      await as(token, 'delete', `sessions/${other}`).expect(204);
+      await cut;
+      await me(phone).expect(401);
+    });
+
+    it('all end except this one when the password changes', async () => {
+      const { token } = await t.register('kim');
+      const phone = await again('kim');
+      const change = (password: string, newPassword: string) =>
+        as(token, 'post', 'password').send({ password, newPassword });
+      await change('wrong one', 'battery staple').expect(403);
+      await change(PASSWORD, 'password123').expect(400);
+      await change(PASSWORD, 'battery staple').expect(204);
+      await me(token).expect(200);
+      await me(phone).expect(401);
+      await login({ username: 'kim', password: PASSWORD }).expect(401);
+      await login({ username: 'kim', password: 'battery staple' }).expect(200);
+    });
+  });
+
+  describe('recovery code', () => {
+    const recover = (body: object) => t.http().post('/auth/recover').send(body);
+
+    it('sets a new password once and ends every sign-in', async () => {
+      const lee = await t.register('lee');
+      const body = { username: 'LEE', password: 'battery staple' };
+      await recover({ ...body, code: 'AAAAA-AAAAA-AAAAA-AAAAA' }).expect(401);
+      await recover({ ...body, username: 'nobody', code: lee.code }).expect(
+        401,
+      );
+      // Small letters and no dashes are fine.
+      const typed = lee.code.toLowerCase().replaceAll('-', ' ');
+      const res = await recover({ ...body, code: typed }).expect(200);
+      expect(res.body.recoveryCode).not.toBe(lee.code);
+      await me(lee.token).expect(401);
+      await me(res.body.access_token).expect(200);
+      await recover({ ...body, code: lee.code }).expect(401);
+      await login({ username: 'lee', password: 'battery staple' }).expect(200);
+    });
+
+    it('can be replaced with the password', async () => {
+      const max = await t.register('max');
+      const renew = (password: string) =>
+        t
+          .http()
+          .post('/auth/recovery-code')
+          .set('Authorization', bearer(max))
+          .send({ password });
+      await renew('wrong').expect(403);
+      const { recoveryCode } = (await renew(PASSWORD).expect(200)).body;
+      const body = { username: 'max', password: 'battery staple' };
+      await recover({ ...body, code: max.code }).expect(401);
+      await recover({ ...body, code: recoveryCode }).expect(200);
+    });
+  });
+
+  it('stops guessing one account, even from many addresses', async () => {
+    await t.register('target');
+    const guess = (password: string) => login({ username: 'target', password });
+    for (let i = 0; i < 30; i++) await guess(`wrong ${i}`).expect(401);
+    await guess(PASSWORD).expect(429);
+    await login({ username: 'ann', password: PASSWORD }).expect(200);
   });
 
   describe('profile picture', () => {

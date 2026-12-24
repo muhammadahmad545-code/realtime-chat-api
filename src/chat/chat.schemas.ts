@@ -1,6 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
+/** The sender of messages whose account is gone. Nobody can have this as a username. */
+export const NOBODY = '[deleted]';
+
 @Schema({ _id: false })
 export class MessageImage {
   @Prop({ required: true })
@@ -11,6 +14,15 @@ export class MessageImage {
 
   @Prop()
   height?: number;
+}
+
+@Schema({ _id: false })
+export class Reaction {
+  @Prop({ required: true })
+  emoji: string;
+
+  @Prop({ required: true })
+  username: string;
 }
 
 @Schema({
@@ -31,8 +43,31 @@ export class Message {
   @Prop({ type: SchemaFactory.createForClass(MessageImage) })
   image?: MessageImage;
 
+  @Prop({ type: Types.ObjectId })
+  replyTo?: Types.ObjectId;
+
+  /** Members named with @ in the text. */
+  @Prop({ type: [String], default: undefined })
+  mentions?: string[];
+
+  @Prop({
+    type: [SchemaFactory.createForClass(Reaction)],
+    default: undefined,
+  })
+  reactions?: Reaction[];
+
   @Prop()
   clientId?: string;
+
+  @Prop({ type: Date })
+  editedAt?: Date;
+
+  /** The text and picture are really gone; only the place in the conversation stays. */
+  @Prop({ type: Date })
+  deletedAt?: Date;
+
+  @Prop({ type: Date })
+  pinnedAt?: Date;
 
   createdAt: Date;
 }
@@ -45,30 +80,7 @@ MessageSchema.index(
   { sender: 1, clientId: 1 },
   { unique: true, partialFilterExpression: { clientId: { $exists: true } } },
 );
-
-/** One per room that has messages, so the room list never scans every message. */
-@Schema({ collection: 'rooms', versionKey: false })
-export class Room {
-  @Prop({ required: true, unique: true })
-  name: string;
-
-  @Prop({ type: Types.ObjectId, required: true, index: true })
-  lastMessageId: Types.ObjectId;
-}
-export const RoomSchema = SchemaFactory.createForClass(Room);
-
-/** How far one person has read in one room. */
-@Schema({ collection: 'readmarks', versionKey: false })
-export class ReadMark {
-  @Prop({ required: true })
-  room: string;
-
-  @Prop({ required: true })
-  username: string;
-
-  @Prop({ type: Types.ObjectId, required: true })
-  messageId: Types.ObjectId;
-}
-export const ReadMarkSchema = SchemaFactory.createForClass(ReadMark);
-ReadMarkSchema.index({ room: 1, username: 1 }, { unique: true });
-ReadMarkSchema.index({ username: 1 });
+MessageSchema.index(
+  { room: 1, pinnedAt: -1 },
+  { partialFilterExpression: { pinnedAt: { $exists: true } } },
+);

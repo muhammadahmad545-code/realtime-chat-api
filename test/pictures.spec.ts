@@ -1,9 +1,14 @@
 import { randomUUID } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
+import { getModelToken } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { Image } from '../src/images/image.schema';
+import { MAX_BYTES_PER_DAY } from '../src/images/images.service';
 import { bearer, JWT_SECRET, next, PNG, useChat } from './helpers';
 
 describe('connection and pictures', () => {
-  const { chat, send } = useChat();
+  const { chat, send, makeRoom, as, get } = useChat();
+  beforeEach(() => makeRoom('general', [chat.bob]));
 
   const upload = async (as = chat.ann) =>
     (
@@ -21,9 +26,11 @@ describe('connection and pictures', () => {
     });
 
     it('ends when the sign-in ends', async () => {
-      const { sub } = new JwtService().decode<{ sub: string }>(chat.ann.token);
+      const { sub, sid } = new JwtService().decode<Record<string, string>>(
+        chat.ann.token,
+      );
       const token = new JwtService({ secret: JWT_SECRET }).sign(
-        { sub },
+        { sub, sid },
         { expiresIn: 2 },
       );
       const socket = await chat.t.connect(token);
@@ -50,6 +57,27 @@ describe('connection and pictures', () => {
       await send({ room: 'general', imageId }, chat.bob).expect(201);
       await send({ room: 'general', imageId }, chat.bob).expect(400);
       await send({ room: 'general', imageId: randomUUID() }).expect(400);
+    });
+
+    it('are gone for good when the message is deleted', async () => {
+      const imageId = await upload();
+      const { body } = await send({ room: 'general', imageId });
+      await as(chat.ann, 'delete', `/chat/messages/${body._id}`).expect(200);
+      await get(`/images/${imageId}`).expect(404);
+    });
+
+    it('have a daily limit per person', async () => {
+      const images = chat.t.app.get<Model<Image>>(getModelToken(Image.name));
+      await images.updateMany({}, { $set: { size: 0 } });
+      await upload();
+      await images.updateMany({}, { $set: { size: MAX_BYTES_PER_DAY } });
+      await chat.t
+        .http()
+        .post('/chat/images')
+        .set('Authorization', bearer(chat.ann))
+        .attach('image', PNG, 'a.png')
+        .expect(429);
+      await upload(chat.bob);
     });
 
     it('must be real pictures', async () => {

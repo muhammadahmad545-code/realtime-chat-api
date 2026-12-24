@@ -1,8 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Headers,
   HttpCode,
+  Param,
+  ParseUUIDPipe,
   Post,
   UploadedFile,
   UseGuards,
@@ -16,19 +20,25 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { loadAuthAttempts } from '../config';
 import { MAX_IMAGE_BYTES } from '../images/images.service';
 import { UserDocument } from '../users/user.schema';
-import { toPublicUser } from '../users/users.service';
-import { loadAuthAttempts } from '../config';
-import { LoginDto, RegisterDto } from './auth.dto';
-import { AuthGuard, CurrentUser } from './auth.guard';
-import { AuthService } from './auth.service';
+import { toProfile } from '../users/users.service';
+import {
+  ChangePasswordDto,
+  ConfirmDto,
+  LoginDto,
+  RecoverDto,
+  RegisterDto,
+} from './auth.dto';
+import { AuthGuard, CurrentSession, CurrentUser } from './auth.guard';
+import { AuthService, Session } from './auth.service';
 
 /** Slows down password guessing and mass sign-ups. */
-const LimitAttempts = () =>
+export const LimitAttempts = () =>
   Throttle({ default: { ttl: 15 * 60_000, limit: () => loadAuthAttempts() } });
 
-@ApiTags('Auth')
+@ApiTags('Account')
 @Controller('auth')
 @UseGuards(ThrottlerGuard)
 export class AuthController {
@@ -36,7 +46,10 @@ export class AuthController {
 
   @Post('register')
   @LimitAttempts()
-  @ApiOperation({ summary: 'Create an account, with an optional picture' })
+  @ApiOperation({
+    summary: 'Create an account, with an optional picture',
+    description: 'The recovery code in the answer is shown only this once.',
+  })
   @ApiConsumes('multipart/form-data', 'application/json')
   @UseInterceptors(
     FileInterceptor('avatar', {
@@ -46,16 +59,28 @@ export class AuthController {
   register(
     @Body() dto: RegisterDto,
     @UploadedFile() avatar?: Express.Multer.File,
+    @Headers('user-agent') userAgent?: string,
   ) {
-    return this.auth.register(dto, avatar?.buffer);
+    return this.auth.register(dto, avatar?.buffer, userAgent);
   }
 
   @Post('login')
   @HttpCode(200)
   @LimitAttempts()
   @ApiOperation({ summary: 'Sign in and get a token' })
-  login(@Body() dto: LoginDto) {
-    return this.auth.login(dto);
+  login(@Body() dto: LoginDto, @Headers('user-agent') userAgent?: string) {
+    return this.auth.login(dto, userAgent);
+  }
+
+  @Post('recover')
+  @HttpCode(200)
+  @LimitAttempts()
+  @ApiOperation({
+    summary: 'Set a new password with the recovery code',
+    description: 'Ends every other sign-in and gives back a new code.',
+  })
+  recover(@Body() dto: RecoverDto, @Headers('user-agent') userAgent?: string) {
+    return this.auth.recover(dto, userAgent);
   }
 
   @Get('me')
@@ -63,6 +88,66 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'The signed-in user' })
   me(@CurrentUser() user: UserDocument) {
-    return toPublicUser(user);
+    return toProfile(user);
+  }
+
+  @Post('logout')
+  @HttpCode(204)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Sign out: the token stops working' })
+  logout(@CurrentSession() { id, user }: Session) {
+    return this.auth.endSession(user.id, id);
+  }
+
+  @Post('password')
+  @HttpCode(204)
+  @LimitAttempts()
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Change your password; other devices sign out' })
+  password(@CurrentSession() session: Session, @Body() dto: ChangePasswordDto) {
+    return this.auth.changePassword(session, dto);
+  }
+
+  @Post('recovery-code')
+  @HttpCode(200)
+  @LimitAttempts()
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({
+    summary: 'Get a new recovery code; the old one stops working',
+  })
+  recoveryCode(@CurrentUser() user: UserDocument, @Body() dto: ConfirmDto) {
+    return this.auth.replaceRecoveryCode(user, dto.password);
+  }
+
+  @Get('sessions')
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Where you are signed in' })
+  sessions(@CurrentSession() session: Session) {
+    return this.auth.sessions(session);
+  }
+
+  @Delete('sessions')
+  @HttpCode(204)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Sign out everywhere else' })
+  endOthers(@CurrentSession() { id, user }: Session) {
+    return this.auth.endSessions(user.id, id);
+  }
+
+  @Delete('sessions/:id')
+  @HttpCode(204)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Sign out one device' })
+  endOne(
+    @CurrentUser() user: UserDocument,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.auth.endSession(user.id, id);
   }
 }

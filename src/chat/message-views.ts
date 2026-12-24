@@ -1,0 +1,105 @@
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { PublicUser, UsersService } from '../users/users.service';
+import { Message, MessageDocument, NOBODY } from './chat.schemas';
+
+const QUOTE_LENGTH = 140;
+
+export interface Quote {
+  _id: string;
+  sender: string;
+  name: string;
+  content: string;
+  hasImage: boolean;
+  deleted: boolean;
+}
+
+export interface MessageView {
+  _id: string;
+  room: string;
+  sender: string;
+  /** What to call the sender. */
+  name: string;
+  avatar: string | null;
+  content: string;
+  image: { id: string; width?: number; height?: number } | null;
+  replyTo: Quote | null;
+  mentions: string[];
+  /** In the order they were first used. */
+  reactions: { emoji: string; users: string[] }[];
+  clientId: string | null;
+  createdAt: string;
+  editedAt: string | null;
+  deleted: boolean;
+  pinned: boolean;
+}
+
+/** Turns stored messages into what the app gets, with everyone's current name and picture. */
+@Injectable()
+export class MessageViews {
+  constructor(
+    @InjectModel(Message.name) private readonly messages: Model<Message>,
+    private readonly users: UsersService,
+  ) {}
+
+  async present(messages: MessageDocument[]): Promise<MessageView[]> {
+    const quotedIds = messages.flatMap(({ replyTo }) => replyTo ?? []);
+    const quoted = quotedIds.length
+      ? await this.messages.find({ _id: { $in: quotedIds } })
+      : [];
+    const quotes = new Map(quoted.map((message) => [message.id, message]));
+    const people = await this.users.publicOf(
+      [...messages, ...quoted].map((message) => message.sender),
+    );
+
+    return messages.map((message) => {
+      const quote = message.replyTo && quotes.get(message.replyTo.toString());
+      return {
+        _id: message.id,
+        room: message.room,
+        sender: message.sender,
+        name: nameOf(message.sender, people),
+        avatar: people.get(message.sender)?.avatar ?? null,
+        content: message.content,
+        image: message.image
+          ? {
+              id: message.image.id,
+              width: message.image.width,
+              height: message.image.height,
+            }
+          : null,
+        replyTo: quote
+          ? {
+              _id: quote.id,
+              sender: quote.sender,
+              name: nameOf(quote.sender, people),
+              content: quote.content.slice(0, QUOTE_LENGTH),
+              hasImage: !!quote.image,
+              deleted: !!quote.deletedAt,
+            }
+          : null,
+        mentions: message.mentions ?? [],
+        reactions: group(message),
+        clientId: message.clientId ?? null,
+        createdAt: message.createdAt.toISOString(),
+        editedAt: message.editedAt?.toISOString() ?? null,
+        deleted: !!message.deletedAt,
+        pinned: !!message.pinnedAt,
+      };
+    });
+  }
+}
+
+const nameOf = (username: string, people: Map<string, PublicUser>) =>
+  username === NOBODY
+    ? 'Deleted account'
+    : (people.get(username)?.name ?? username);
+
+function group({ reactions }: Message) {
+  const byEmoji = new Map<string, string[]>();
+  for (const { emoji, username } of reactions ?? []) {
+    byEmoji.set(emoji, [...(byEmoji.get(emoji) ?? []), username]);
+  }
+  return [...byEmoji].map(([emoji, users]) => ({ emoji, users }));
+}

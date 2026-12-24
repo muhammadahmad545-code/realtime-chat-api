@@ -17,7 +17,7 @@ export class ImagesController {
   /** Open without a sign-in because an `<img>` tag cannot send a token. */
   @Get(':id')
   @ApiOperation({ summary: 'A profile picture or a picture from a message' })
-  @Header('Cache-Control', 'public, max-age=31536000, immutable')
+  @Header('Cache-Control', 'private, max-age=31536000, immutable')
   @Header('Cross-Origin-Resource-Policy', 'cross-origin')
   @Header('Content-Security-Policy', "default-src 'none'; sandbox")
   async show(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {

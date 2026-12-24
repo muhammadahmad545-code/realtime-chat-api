@@ -8,6 +8,7 @@ import { ChatModule } from './chat/chat.module';
 import { APP_CONFIG, AppConfig } from './config';
 import { ConfigModule } from './config.module';
 import { ImagesModule } from './images/images.module';
+import { LiveModule } from './live/live.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -29,6 +30,7 @@ import { UsersModule } from './users/users.module';
         { ttl: 60_000, limit: config.requestsPerMinute },
       ],
     }),
+    LiveModule,
     ImagesModule,
     UsersModule,
     AuthModule,

@@ -1,7 +1,10 @@
-import { Presence } from '../src/chat/presence';
-import { RateLimiter } from '../src/chat/rate-limiter';
+import { weakness } from '../src/auth/passwords';
+import { deviceName } from '../src/auth/session.schema';
+import { namesIn } from '../src/chat/chat.service';
+import { RateLimiter } from '../src/common/rate-limiter';
 import { loadConfig } from '../src/config';
 import { detectImageType } from '../src/images/image-type';
+import { Presence } from '../src/live/presence';
 import { PNG } from './helpers';
 
 describe('settings', () => {
@@ -75,13 +78,57 @@ describe('rate limiter', () => {
 describe('presence', () => {
   it('keeps someone online until their last tab closes', () => {
     const presence = new Presence();
-    const ann = { username: 'ann', avatar: null };
-    expect(presence.join('r', 'tab1', ann)).toBe(true);
-    expect(presence.join('r', 'tab2', ann)).toBe(false);
-    expect(presence.leave('r', 'tab1', 'ann')).toBe(false);
+    presence.connect('ann', 'tab1');
+    presence.connect('ann', 'tab2');
+    expect(presence.addTo('r', 'ann')).toBe(true);
+    expect(presence.addTo('r', 'ann')).toBe(false);
+    expect(presence.disconnect('ann', 'tab1')).toEqual([]);
     expect(presence.count('r')).toBe(1);
-    expect(presence.leave('r', 'tab2', 'ann')).toBe(true);
+    expect(presence.disconnect('ann', 'tab2')).toEqual(['r']);
     expect(presence.count('r')).toBe(0);
-    expect(presence.leave('r', 'tab2', 'ann')).toBe(false);
+    expect(presence.disconnect('ann', 'tab2')).toEqual([]);
+  });
+
+  it('never shows someone who is not connected', () => {
+    const presence = new Presence();
+    expect(presence.addTo('r', 'bob')).toBe(false);
+    expect(presence.in('r')).toEqual([]);
+  });
+});
+
+describe('passwords', () => {
+  it.each(['password123', 'aaaaaaaaaa', '12345678', 'qwertyui', 'maryam12'])(
+    'like "%s" are refused',
+    (password) => expect(weakness(password, 'maryam')).not.toBe(''),
+  );
+
+  it('that bcrypt would cut are refused, counted in bytes', () => {
+    expect(weakness('پاکستان زندہ باد '.repeat(3), 'maryam')).toMatch(/long/);
+  });
+
+  it('that are hard to guess are fine', () => {
+    expect(weakness('correct horse', 'maryam')).toBe('');
+    expect(weakness('maryam loves tea', 'maryam')).toBe('');
+  });
+});
+
+describe('names in a message', () => {
+  it('are found after an @, but not in email addresses', () => {
+    expect(namesIn('Hi @ann. and (@bob-x) mail me@home.com @ab')).toEqual([
+      'ann.',
+      'ann',
+      'bob-x',
+    ]);
+  });
+});
+
+describe('device names', () => {
+  it('are easy to read', () => {
+    expect(
+      deviceName(
+        'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0 Safari/537.36',
+      ),
+    ).toBe('Chrome on Windows');
+    expect(deviceName('curl/8')).toBe('Unknown device');
   });
 });

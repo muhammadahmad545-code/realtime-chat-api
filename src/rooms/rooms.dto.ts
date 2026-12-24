@@ -1,0 +1,130 @@
+import { ApiProperty } from '@nestjs/swagger';
+import {
+  IsBooleanString,
+  IsIn,
+  IsInt,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+} from 'class-validator';
+import { IsEmoji } from '../common/emoji';
+import { Trim } from '../users/users.dto';
+import { MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
+
+export const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
+
+export class RoomDto {
+  @ApiProperty({ example: 'general' })
+  @IsString()
+  @Matches(ROOM_NAME, {
+    message:
+      'Room names use small letters, numbers and dashes, up to 30 characters',
+  })
+  room: string;
+}
+
+export class ChangeRoomDto {
+  @ApiProperty({ required: false, maxLength: 200 })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @MaxLength(200, { message: 'A description can be up to 200 characters' })
+  description?: string;
+
+  @ApiProperty({ required: false, example: '🏏' })
+  @ValidateIf(({ icon }: ChangeRoomDto) => icon !== undefined && icon !== '')
+  @IsString()
+  @IsEmoji()
+  icon?: string;
+
+  @ApiProperty({ required: false, enum: ['public', 'private'] })
+  @IsOptional()
+  @IsIn(['public', 'private'])
+  visibility?: 'public' | 'private';
+
+  @ApiProperty({ required: false, minimum: 2, maximum: MAX_MEMBERS })
+  @IsOptional()
+  @IsInt({ message: 'The limit must be a whole number' })
+  @Min(2, { message: 'A room needs space for at least 2 people' })
+  @Max(MAX_MEMBERS, { message: `A room can have up to ${MAX_MEMBERS} people` })
+  capacity?: number;
+}
+
+export class CreateRoomDto extends ChangeRoomDto {
+  @ApiProperty({ example: 'weekend-cricket' })
+  @IsString()
+  @Matches(ROOM_NAME, {
+    message:
+      'Room names use small letters, numbers and dashes, up to 30 characters',
+  })
+  name: string;
+}
+
+export class UsernameDto {
+  @ApiProperty({ example: 'ahmad' })
+  @IsString()
+  @MaxLength(100)
+  username: string;
+}
+
+export class RoomMemberDto extends RoomDto {
+  @ApiProperty({ example: 'ahmad' })
+  @IsString()
+  @MaxLength(100)
+  username: string;
+}
+
+export class RoomReportDto extends RoomDto {
+  @IsMongoId()
+  id: string;
+}
+
+export class ChangeMemberDto {
+  @ApiProperty({ required: false, enum: ['member', 'admin'] })
+  @IsOptional()
+  @IsIn(['member', 'admin'])
+  role?: 'member' | 'admin';
+
+  @ApiProperty({
+    required: false,
+    description: 'Minutes during which they may read but not write; 0 ends it',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(7 * 24 * 60)
+  muteMinutes?: number;
+}
+
+export class RemoveMemberDto {
+  @ApiProperty({ required: false, description: 'Also stop them coming back' })
+  @IsOptional()
+  @IsBooleanString()
+  ban?: string;
+}
+
+export class NotifyDto {
+  @ApiProperty({ enum: NOTIFY })
+  @IsIn(NOTIFY)
+  notify: Notify;
+}
+
+export class InviteCodeDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{22}$/, { message: 'This invitation is not valid' })
+  code: string;
+}
+
+export class ReportDto {
+  @ApiProperty({ required: false, maxLength: 300 })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @MaxLength(300, { message: 'A reason can be up to 300 characters' })
+  reason?: string;
+}

@@ -2,7 +2,8 @@ import { randomUUID } from 'crypto';
 import { ask, collect, next, useChat } from './helpers';
 
 describe('messages', () => {
-  const { chat, get, send, enter } = useChat();
+  const { chat, get, send, enter, makeRoom } = useChat();
+  beforeEach(() => makeRoom('general', [chat.bob]));
 
   describe('messages', () => {
     it('reach everyone in the room and are saved', async () => {
@@ -24,6 +25,7 @@ describe('messages', () => {
       expect(history.body).toEqual({
         messages: [reply.message],
         hasMore: false,
+        hasNewer: false,
       });
     });
 
@@ -36,6 +38,8 @@ describe('messages', () => {
     });
 
     it('stay out of other rooms', async () => {
+      await makeRoom('one');
+      await makeRoom('two', [chat.bob]);
       const a = await enter(chat.ann, 'one');
       const b = await enter(chat.bob, 'two');
       const got = collect(b.socket, 'message');
@@ -45,10 +49,12 @@ describe('messages', () => {
     });
 
     it('need the sender to be in the room', async () => {
-      const socket = await chat.t.connect(chat.ann.token);
+      const socket = await chat.t.connect(chat.cat.token);
       expect(
         await ask(socket, 'message', { room: 'general', content: 'hi' }),
-      ).toEqual({ ok: false, error: 'Join the room first' });
+      ).toEqual({ ok: false, error: 'Join the room first', status: 403 });
+      await send({ room: 'general', content: 'hi' }, chat.cat).expect(403);
+      await get('/chat/general', chat.cat).expect(403);
       expect((await get('/chat/general')).body.messages).toEqual([]);
     });
 
@@ -72,6 +78,7 @@ describe('messages', () => {
       const people = await Promise.all(
         Array.from({ length: 6 }, (_, i) => chat.t.register(`user${i}`)),
       );
+      await makeRoom('long', people);
       for (let i = 0; i < 60; i++) {
         await send({ room: 'long', content: `${i}` }, people[i % 6]).expect(
           201,
@@ -87,6 +94,20 @@ describe('messages', () => {
       expect(first.hasMore).toBe(false);
       expect(first.messages.map((m: any) => +m.content)).toEqual(
         Array.from({ length: 10 }, (_, i) => i),
+      );
+
+      // Around one message, and on to the newest again.
+      const target = first.messages[5]._id as string;
+      const around = (await get(`/chat/long?around=${target}`)).body;
+      expect([around.hasMore, around.hasNewer]).toEqual([false, true]);
+      expect(around.messages.map((m: any) => +m.content)).toEqual(
+        Array.from({ length: 30 }, (_, i) => i),
+      );
+      const rest = (await get(`/chat/long?after=${around.messages.at(-1)._id}`))
+        .body;
+      expect(rest.hasNewer).toBe(false);
+      expect(rest.messages.map((m: any) => +m.content)).toEqual(
+        Array.from({ length: 30 }, (_, i) => i + 30),
       );
     });
 

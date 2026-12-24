@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml)
 
-The server of a real-time group chat: accounts, rooms, live messages, pictures, typing and "seen". Built with NestJS, Socket.IO and MongoDB.
+The server of a real-time group chat: accounts, public and private rooms, roles, live messages with replies and reactions, notifications and moderation. Built with NestJS, Socket.IO and MongoDB.
 
 The website that uses it is [realtime-chat-ui](https://github.com/muhammadahmad545-code/realtime-chat-ui), where you can also see screenshots.
 
@@ -17,60 +17,80 @@ npm run dev:memory
 
 It listens on http://localhost:3000, with API docs you can try out at http://localhost:3000/api.
 
-To keep the data, run MongoDB, copy `.env.example` to `.env`, set `MONGODB_URI`, and use `npm run start:dev`.
+`npm run dev:keep` does the same but keeps the data in a `.data` folder. To use your own database, run MongoDB, copy `.env.example` to `.env`, set `MONGODB_URI`, and use `npm run start:dev`.
 
 ## What it does
 
-- **Accounts**: sign up with an optional profile picture, sign in, change or remove the picture.
-- **Rooms**: any signed-in person can open any room; writing the first message creates it. The list shows the last message, how many people are online and how many messages you have not read.
-- **Messages**: text and pictures, saved and delivered live, with history 50 at a time. Messages sent over REST arrive live too.
-- **Presence**: who is in the room, who is typing, and how far each person has read.
+- **Accounts**: sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
+- **Profiles**: picture, display name, status and a short description.
+- **Rooms**: public rooms anyone can find and join, or private rooms with an invitation link or personal invitation. Each has an owner, admins, a description, an emoji and a limit on the number of people.
+- **Messages**: text and pictures, answers, reactions, editing, deleting, pinning and search. History comes 50 at a time.
+- **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
+- **Notifications**: mentions, answers, invitations and reports, with a setting per room.
+- **Moderation**: mute, remove or ban people, delete messages, handle reports.
 
-There are no private rooms. Treat every room as public to everyone with an account.
+## Who may do what
+
+| | Member | Admin | Owner |
+|---|---|---|---|
+| Read, write, react, report | yes | yes | yes |
+| Invite people | public rooms | yes | yes |
+| Description, emoji, pins, invitation link, reports | | yes | yes |
+| Mute, remove, ban, delete messages | | members | everyone |
+| Roles, private or public, size, hand over, delete | | | yes |
+
+The rules are in one place, [members.service.ts](src/rooms/members.service.ts), and are checked again on every request. The website only hides the buttons.
 
 ## How it works
 
 | Decision | Why |
 |---|---|
 | The token is checked before the socket connects | No event can arrive from someone who is not signed in yet |
-| Every socket event gets an answer (`{ ok: true, … }` or `{ ok: false, error }`) | The app always knows whether a message was saved |
+| Every token belongs to a session in the database | Signing out, or ending a sign-in from another device, works at once and also cuts the live connection |
+| Every socket event gets an answer (`{ ok: true, … }` or `{ ok: false, error, status }`) | The app always knows whether something worked |
 | The app gives each message its own id (`clientId`), unique per sender | Trying again after a lost connection never creates a second copy |
+| Joining counts and reserves a place in one database step | The last free place in a room cannot be given out twice |
+| A private room gives the same answer as a room that does not exist | Outsiders cannot find out which private rooms there are |
 | "Seen" is one read position per person and room | Marking 500 messages as read is one small write, and unread counts come from the same record |
 | People are counted by connection | Closing one of two tabs does not show you as offline |
+| Room updates only go to that room's members | Less traffic, and private rooms stay private |
 | Pictures are stored in MongoDB | Free hosts wipe the disk on every restart |
 
 ### Security
 
-- Passwords are hashed with bcrypt and never leave the server, not even as a hash.
+- Passwords are hashed with bcrypt and never leave the server. Well-known and very simple passwords are refused.
+- Password guessing is limited per address and per account.
+- The recovery code is random (98 bits), stored only as a hash, works once, and ends all sign-ins when used.
 - The app does not start on a live site without a strong `JWT_SECRET`.
-- Sign-in and sign-up attempts, uploads and messages are rate limited.
-- Uploads are checked by their real content, not their name, and served in a way that cannot run as a page.
-- Everything sent by a client is validated, on REST and on the socket.
+- Someone who is removed from a room stops getting its events on all devices immediately.
+- Uploads are checked by their real content, not their name, limited per day, and served in a way that cannot run as a page.
+- Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
+- Deleting a message really removes its text and picture. Deleting an account takes the name off all its messages.
 - Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad".
 
 ### Limits to know about
 
-- Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as Redis.
+- Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as the Redis adapter for Socket.IO.
 - Picture links work for anyone who has the link. The addresses are random and cannot be guessed.
-- There is no password reset, because accounts have no email address.
-- Messages cannot be edited or deleted.
+- Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
+- Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
+- Reports go to the people who run the room. There is no moderator above all rooms.
+- There are no voice calls. For groups they need a media server (SFU) and a TURN relay, which cost money to run reliably.
+- There are no link previews. Fetching any address a user types is a security risk that needs its own protected service.
 
 ## REST
 
-Send the token as `Authorization: Bearer <token>`. Full details are in the docs at `/api`.
+Send the token as `Authorization: Bearer <token>`. Try every endpoint in the docs at `/api`.
 
-| Method | Path | Sign-in | |
-|---|---|---|---|
-| POST | `/auth/register` | | Create an account (JSON, or a form with an `avatar` file) |
-| POST | `/auth/login` | | Get a token |
-| GET | `/auth/me` | yes | The signed-in user |
-| PUT, DELETE | `/users/me/avatar` | yes | Change or remove the profile picture |
-| GET | `/rooms` | yes | Rooms with last message, people online and unread count |
-| GET | `/chat/:room?before=<id>` | yes | One page of messages |
-| POST | `/chat/send` | yes | Send a message |
-| POST | `/chat/images` | yes | Upload a picture, then send its id with a message |
-| GET | `/images/:id` | | A picture |
-| GET | `/health` | | Is the API up? |
+| Group | Endpoints |
+|---|---|
+| Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me` · `GET, DELETE /auth/sessions` |
+| People | `GET /users?q=` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete` |
+| Rooms | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` |
+| Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
+| Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
+| Messages | `POST /chat/send`, `/chat/images` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report` · `PUT /chat/messages/:id/pin` · `GET /rooms/:room/pins`, `search?q=`, `reports` |
+| Other | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health` |
 
 ## Live events
 
@@ -81,17 +101,19 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 
 | You send | With | |
 |---|---|---|
-| `join` | `room` | Answers with `users` and `readers` (each person's last read message) |
-| `leave` | `room` | |
-| `message` | `room`, `content`, `imageId?`, `clientId?` | Answers with the saved `message` |
+| `join` | `room` | Opens a room, and joins it if it is public. Answers with `online` and `readers` (each person's last read message) |
+| `leave` | `room` | Closes it on this device; you stay a member |
+| `message` | `room`, `content`, `imageId?`, `replyTo?`, `clientId?` | Answers with the saved `message` |
 | `typing` | `room`, `typing` | |
 | `seen` | `room`, `messageId` | You have read up to this message |
 
-| You receive | When |
-|---|---|
-| `message`, `typing`, `seen`, `users` | Something happened in a room you joined |
-| `room`, `online` | Any room got a message, or people came or went |
-| `profile` | Someone changed their picture |
+| You receive | When | Who gets it |
+|---|---|---|
+| `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
+| `message:update` | A message was edited, deleted, pinned or got a reaction | People who have it open; edits and deletions go to all members |
+| `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
+| `profile` | Someone changed their name, picture or status | People who share a room with them |
+| `notification`, `notifications`, `rooms`, `read`, `removed` | Something changed for you | You, on all your devices |
 
 ## Settings
 

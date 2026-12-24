@@ -6,6 +6,7 @@ export const IGNORE_CASE = { locale: 'en', strength: 2 } as const;
 
 @Schema({ collection: 'users', timestamps: true, versionKey: false })
 export class User {
+  /** Never changes: rooms and messages point to people by this name. */
   @Prop({ required: true })
   username: string;
 
@@ -13,9 +14,26 @@ export class User {
   @Prop({ required: true, select: false })
   password: string;
 
+  /** Hash of the code that can set a new password. */
+  @Prop({ select: false })
+  recovery?: string;
+
+  /** Shown instead of the username when set. */
+  @Prop()
+  name?: string;
+
+  /** A few words such as "In a meeting". */
+  @Prop()
+  status?: string;
+
+  @Prop()
+  bio?: string;
+
   /** Id of the profile picture. */
   @Prop()
   avatar?: string;
+
+  createdAt: Date;
 }
 
 export type UserDocument = HydratedDocument<User>;

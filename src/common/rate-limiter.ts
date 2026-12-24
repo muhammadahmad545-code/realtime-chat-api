@@ -7,6 +7,7 @@ export class RateLimiter {
     private readonly windowMs: number,
   ) {}
 
+  /** Counts one action. False when it is one too many. */
   allow(key: string, now = Date.now()): boolean {
     const window = this.windows.get(key);
     if (!window || window.ends <= now) {
@@ -16,6 +17,12 @@ export class RateLimiter {
     }
     window.used += 1;
     return window.used <= this.limit;
+  }
+
+  /** Is the limit used up? Does not count anything. */
+  isFull(key: string, now = Date.now()): boolean {
+    const window = this.windows.get(key);
+    return !!window && window.ends > now && window.used >= this.limit;
   }
 
   private forgetOld(now: number) {

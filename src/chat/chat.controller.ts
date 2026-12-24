@@ -4,7 +4,9 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -21,63 +23,57 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, CurrentUser } from '../auth/auth.guard';
-import { AuthService } from '../auth/auth.service';
+import { AuthGuard, Me } from '../auth/auth.guard';
 import { ImagesService, MAX_IMAGE_BYTES } from '../images/images.service';
-import { UserDocument } from '../users/user.schema';
-import { ChatGateway } from './chat.gateway';
+import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
-import { HistoryDto, RoomDto, SendMessageDto } from './dto/chat.dto';
+import {
+  EditMessageDto,
+  HistoryDto,
+  MessageIdDto,
+  PinDto,
+  ReactDto,
+  SendMessageDto,
+} from './dto/chat.dto';
 
-const PictureUpload = () =>
+export const PictureUpload = () =>
   UseInterceptors(
     FileInterceptor('image', {
       limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
     }),
   );
-const PictureBody = () =>
+export const PictureBody = () =>
   ApiBody({
     schema: {
       type: 'object',
       properties: { image: { type: 'string', format: 'binary' } },
     },
   });
-const LimitUploads = () => Throttle({ default: { ttl: 60_000, limit: 20 } });
+export const LimitUploads = () =>
+  Throttle({ default: { ttl: 60_000, limit: 20 } });
 
-function needFile(file?: Express.Multer.File): Buffer {
+export function needFile(file?: Express.Multer.File): Buffer {
   if (!file) throw new BadRequestException('Choose a picture');
   return file.buffer;
 }
 
-@ApiTags('Chat')
+@ApiTags('Messages')
 @ApiBearerAuth()
-@Controller()
+@Controller('chat')
 @UseGuards(ThrottlerGuard, AuthGuard)
 export class ChatController {
   constructor(
     private readonly chat: ChatService,
-    private readonly gateway: ChatGateway,
     private readonly images: ImagesService,
-    private readonly auth: AuthService,
   ) {}
 
-  @Get('rooms')
-  @ApiOperation({ summary: 'Rooms, with the last message and unread count' })
-  async rooms(@CurrentUser() user: UserDocument) {
-    const rooms = await this.chat.listRooms(user.username);
-    return rooms.map((room) => ({
-      ...room,
-      online: this.gateway.onlineIn(room.name),
-    }));
-  }
-
-  @Post('chat/send')
+  @Post('send')
   @ApiOperation({ summary: 'Send a message; people in the room get it live' })
-  send(@CurrentUser() user: UserDocument, @Body() dto: SendMessageDto) {
-    return this.gateway.publish(user.username, dto);
+  send(@Me() me: string, @Body() dto: SendMessageDto) {
+    return this.chat.send(me, dto);
   }
 
-  @Post('chat/images')
+  @Post('images')
   @LimitUploads()
   @PictureUpload()
   @PictureBody()
@@ -87,40 +83,70 @@ export class ChatController {
     description: 'It is deleted after an hour if no message uses it.',
   })
   async uploadImage(
-    @CurrentUser() user: UserDocument,
+    @Me() me: string,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    return { id: await this.images.upload(needFile(file), user.username) };
+    return { id: await this.images.upload(needFile(file), me) };
   }
 
-  @Get('chat/:room')
-  @ApiOperation({ summary: 'Messages in a room, 50 at a time, oldest first' })
-  history(@Param() { room }: RoomDto, @Query() { before }: HistoryDto) {
-    return this.chat.history(room, before);
-  }
-
-  @Put('users/me/avatar')
-  @LimitUploads()
-  @PictureUpload()
-  @PictureBody()
-  @ApiConsumes('multipart/form-data')
-  @ApiOperation({ summary: 'Change your profile picture' })
-  async setAvatar(
-    @CurrentUser() user: UserDocument,
-    @UploadedFile() file?: Express.Multer.File,
+  @Get(':room')
+  @ApiOperation({
+    summary: 'Messages in a room, 50 at a time, oldest first',
+    description: 'Without before, after or around you get the newest ones.',
+  })
+  history(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @Query() page: HistoryDto,
   ) {
-    const avatar = await this.auth.changeAvatar(user, needFile(file));
-    const profile = { username: user.username, avatar };
-    this.gateway.announceProfile(profile);
-    return profile;
+    return this.chat.history(me, room, page);
   }
 
-  @Delete('users/me/avatar')
-  @ApiOperation({ summary: 'Remove your profile picture' })
-  async removeAvatar(@CurrentUser() user: UserDocument) {
-    await this.auth.removeAvatar(user);
-    const profile = { username: user.username, avatar: null };
-    this.gateway.announceProfile(profile);
-    return profile;
+  @Patch('messages/:id')
+  @ApiOperation({ summary: 'Edit your message' })
+  edit(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Body() { content }: EditMessageDto,
+  ) {
+    return this.chat.edit(me, id, content);
+  }
+
+  @Delete('messages/:id')
+  @ApiOperation({ summary: 'Delete your message, or as an admin any other' })
+  remove(@Me() me: string, @Param() { id }: MessageIdDto) {
+    return this.chat.remove(me, id);
+  }
+
+  @Post('messages/:id/reactions')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Add an emoji to a message, or take yours back' })
+  react(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Body() { emoji, on }: ReactDto,
+  ) {
+    return this.chat.react(me, id, emoji, on);
+  }
+
+  @Put('messages/:id/pin')
+  @ApiOperation({ summary: 'Pin or unpin a message (admins)' })
+  pin(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Body() { pinned }: PinDto,
+  ) {
+    return this.chat.pin(me, id, pinned);
+  }
+
+  @Post('messages/:id/report')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Report a message to the admins of the room' })
+  report(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Body() { reason }: ReportDto,
+  ) {
+    return this.chat.report(me, id, reason);
   }
 }

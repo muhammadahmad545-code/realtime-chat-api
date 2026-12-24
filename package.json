@@ -10,6 +10,7 @@
     "start": "node dist/main",
     "start:dev": "NODE_ENV=development nest start --watch",
     "dev:memory": "nest build && node scripts/dev-memory.js",
+    "dev:keep": "nest build && DATA_DIR=.data node scripts/dev-memory.js",
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "typecheck": "tsc --noEmit",
