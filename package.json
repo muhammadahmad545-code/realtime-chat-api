@@ -1,5 +1,5 @@
 {
-  "name": "nest-chat-api",
+  "name": "realtime-chat-api",
   "version": "1.0.0",
   "description": "Real-time chat API built with NestJS, Socket.IO and MongoDB",
   "author": "Muhammad Ahmad",

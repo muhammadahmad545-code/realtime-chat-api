@@ -45,7 +45,7 @@ export function setupApp(app: NestExpressApplication): AppConfig {
   const document = SwaggerModule.createDocument(
     app,
     new DocumentBuilder()
-      .setTitle('Nest Chat API')
+      .setTitle('Realtime Chat API')
       .setDescription(
         'REST endpoints of the chat. Live events are described in the README.',
       )

@@ -7,7 +7,7 @@ async function main() {
     // The first start on a new machine can be slow.
     instance: { launchTimeout: 60_000 },
   });
-  process.env.MONGODB_URI = mongo.getUri('nest-chat');
+  process.env.MONGODB_URI = mongo.getUri('realtime-chat');
   process.env.NODE_ENV ??= 'development';
   const stop = () => mongo.stop().finally(() => process.exit(0));
   process.once('SIGINT', stop);

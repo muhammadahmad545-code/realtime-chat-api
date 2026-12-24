@@ -1,4 +1,4 @@
-# Nest Chat API
+# Realtime Chat API
 
 [![CI](https://github.com/muhammadahmad545-code/nest-chat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadahmad545-code/nest-chat-api/actions/workflows/ci.yml)
 

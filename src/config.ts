@@ -52,7 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return {
     port: wholeNumber(env, 'PORT', 3000, 0),
-    mongoUri: env.MONGODB_URI || 'mongodb://localhost:27017/nest-chat',
+    mongoUri: env.MONGODB_URI || 'mongodb://localhost:27017/realtime-chat',
     jwtSecret,
     sessionSeconds: wholeNumber(env, 'SESSION_HOURS', 12, 1) * 3600,
     clientOrigins: (env.CLIENT_URL || 'http://localhost:3001')
