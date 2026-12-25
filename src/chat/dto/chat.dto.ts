@@ -74,6 +74,26 @@ export class SendMessageDto extends RoomDto {
 
   @ApiProperty({
     required: false,
+    description:
+      'Id of a document sent to POST /chat/files just before. `content` can say something about it.',
+  })
+  @CanBeMissing()
+  @IsUUID()
+  fileId?: string;
+
+  @ApiProperty({
+    required: false,
+    example: 'thumbs-up',
+    description:
+      'A name from the pack that everybody has, or the id of one of your own stickers. It is sent on its own.',
+  })
+  @CanBeMissing()
+  @IsString()
+  @MaxLength(40)
+  sticker?: string;
+
+  @ApiProperty({
+    required: false,
     type: [String],
     description: 'Makes this a poll; `content` is the question',
   })
@@ -197,7 +217,7 @@ export class SearchMessagesDto {
   q: string;
 }
 
-export const SHARED = ['pictures', 'recordings', 'links'] as const;
+export const SHARED = ['pictures', 'files', 'links', 'recordings'] as const;
 export type Shared = (typeof SHARED)[number];
 
 export class SharedDto {

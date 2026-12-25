@@ -98,7 +98,8 @@ describe('direct messages', () => {
     }
     expect((await get('/discover?q=dm', chat.cat)).body).toEqual([]);
     // And nobody can make a room that looks like one.
-    await as(chat.cat, 'post', '/rooms', { name: room }).expect(400);
+    const like = await as(chat.cat, 'post', '/rooms', { title: room });
+    expect(like.body.name).not.toContain('.');
     await send({ room, content: 'more' });
     expect(got).toEqual([]);
 
@@ -143,10 +144,7 @@ describe('direct messages', () => {
     const room = await open(chat.ann, 'bob');
     const { body: message } = await send({ room, content: 'hi' });
     await makeRoom('general', [chat.bob]);
-    await as(chat.ann, 'post', '/rooms', {
-      name: 'secret',
-      visibility: 'private',
-    });
+    await makeRoom('secret', [], { visibility: 'private' });
     const invite = () =>
       as(chat.ann, 'post', '/rooms/secret/invitations', { username: 'bob' });
     await invite().expect(204);

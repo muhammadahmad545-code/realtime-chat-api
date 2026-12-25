@@ -41,6 +41,9 @@ import { PushController } from '../push/push.controller';
 import { Reminder, ReminderSchema } from '../reminders/reminder.schema';
 import { RemindersController } from '../reminders/reminders.controller';
 import { RemindersService } from '../reminders/reminders.service';
+import { Sticker, StickerSchema } from '../stickers/sticker.schema';
+import { StickersController } from '../stickers/stickers.controller';
+import { StickersService } from '../stickers/stickers.service';
 import { UsersModule } from '../users/users.module';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
@@ -62,6 +65,7 @@ import { MessageViews } from './message-views';
       { name: Saved.name, schema: SavedSchema },
       { name: Later.name, schema: LaterSchema },
       { name: Reminder.name, schema: ReminderSchema },
+      { name: Sticker.name, schema: StickerSchema },
     ]),
     AuthModule,
     ImagesModule,
@@ -78,6 +82,7 @@ import { MessageViews } from './message-views';
     RemindersController,
     EventsController,
     PushController,
+    StickersController,
   ],
   providers: [
     MessageViews,
@@ -87,6 +92,7 @@ import { MessageViews } from './message-views';
     ChatService,
     NotificationsService,
     SavedService,
+    StickersService,
     LaterService,
     RemindersService,
     EventNews,

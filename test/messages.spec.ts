@@ -52,7 +52,7 @@ describe('messages', () => {
       const socket = await chat.t.connect(chat.cat.token);
       expect(
         await ask(socket, 'message', { room: 'general', content: 'hi' }),
-      ).toEqual({ ok: false, error: 'Join the room first', status: 403 });
+      ).toEqual({ ok: false, error: 'Join the group first', status: 403 });
       await send({ room: 'general', content: 'hi' }, chat.cat).expect(403);
       await get('/chat/general', chat.cat).expect(403);
       expect((await get('/chat/general')).body.messages).toEqual([]);

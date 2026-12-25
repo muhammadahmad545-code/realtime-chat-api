@@ -1,11 +1,13 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
 import {
+  Equals,
   IsBoolean,
   IsBooleanString,
   IsIn,
   IsInt,
   IsMongoId,
   IsString,
+  Length,
   Matches,
   Max,
   MaxLength,
@@ -14,24 +16,32 @@ import {
 } from 'class-validator';
 import { CanBeMissing } from '../common/missing';
 import { IsEmoji } from '../common/emoji';
-import { Trim } from '../users/users.dto';
+import { OneLine, Trim } from '../users/users.dto';
 import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
 
-export const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
-/** A room, or a conversation between two people. */
+/** A group, or a conversation between two people. */
 const ANY_NAME = /^([a-z0-9][a-z0-9-]{0,29}|dm\.[0-9a-f]{24})$/;
 
 export class RoomDto {
   @ApiProperty({ example: 'general' })
   @IsString()
   @Matches(ANY_NAME, {
-    message:
-      'Room names use small letters, numbers and dashes, up to 30 characters',
+    message: 'There is no chat with such an address',
   })
   room: string;
 }
 
+const Title = () =>
+  Length(1, 50, { message: 'A group needs a name of 1 to 50 characters' });
+
 export class ChangeRoomDto {
+  @ApiProperty({ required: false, maxLength: 50 })
+  @CanBeMissing()
+  @OneLine()
+  @IsString()
+  @Title()
+  title?: string;
+
   @ApiProperty({ required: false, maxLength: 200 })
   @CanBeMissing()
   @Trim()
@@ -53,19 +63,17 @@ export class ChangeRoomDto {
   @ApiProperty({ required: false, minimum: 2, maximum: MAX_MEMBERS })
   @CanBeMissing()
   @IsInt({ message: 'The limit must be a whole number' })
-  @Min(2, { message: 'A room needs space for at least 2 people' })
-  @Max(MAX_MEMBERS, { message: `A room can have up to ${MAX_MEMBERS} people` })
+  @Min(2, { message: 'A group needs space for at least 2 people' })
+  @Max(MAX_MEMBERS, { message: `A group can have up to ${MAX_MEMBERS} people` })
   capacity?: number;
 }
 
-export class CreateRoomDto extends ChangeRoomDto {
-  @ApiProperty({ example: 'weekend-cricket' })
+export class CreateRoomDto extends OmitType(ChangeRoomDto, ['title']) {
+  @ApiProperty({ example: 'Weekend cricket', maxLength: 50 })
+  @OneLine()
   @IsString()
-  @Matches(ROOM_NAME, {
-    message:
-      'Room names use small letters, numbers and dashes, up to 30 characters',
-  })
-  name: string;
+  @Title()
+  title: string;
 }
 
 export class UsernameDto {
@@ -116,6 +124,29 @@ export class MyRoomDto {
   @CanBeMissing()
   @IsIn(NOTIFY)
   notify?: Notify;
+
+  @ApiProperty({
+    required: false,
+    description: 'With notify "off": minutes until the old choice counts again',
+  })
+  @CanBeMissing()
+  @IsInt()
+  @Min(1)
+  @Max(30 * 24 * 60)
+  quietMinutes?: number;
+
+  @ApiProperty({
+    required: false,
+    description: 'Ends a mute: what you chose before it counts again',
+  })
+  @CanBeMissing()
+  @Equals(true)
+  unmute?: true;
+
+  @ApiProperty({ required: false, description: 'Among your favourites' })
+  @CanBeMissing()
+  @IsBoolean()
+  favourite?: boolean;
 
   @ApiProperty({ required: false, description: 'Keep above your other chats' })
   @CanBeMissing()

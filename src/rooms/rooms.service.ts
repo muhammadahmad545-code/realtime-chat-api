@@ -9,8 +9,9 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { randomInt } from 'crypto';
 import { Model, Types } from 'mongoose';
-import { Message } from '../chat/chat.schemas';
+import { filesIn, Message } from '../chat/chat.schemas';
 import { MessageView, MessageViews } from '../chat/message-views';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
@@ -21,6 +22,7 @@ import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SavedService } from '../saved/saved.service';
+import { StickersService } from '../stickers/stickers.service';
 import type { PublicUser } from '../users/users.service';
 import {
   mayHandle,
@@ -40,6 +42,7 @@ import {
   Role,
   Room,
   RoomDocument,
+  titleOf,
 } from './rooms.schemas';
 
 const DISCOVER_LIMIT = 60;
@@ -48,8 +51,12 @@ const MAX_OWNED_ROOMS = 20;
 const UNREAD_LIMIT = 100;
 
 export interface RoomInfo {
+  /** Its address, which never changes. */
   name: string;
+  /** What people call it. Empty for a conversation between two people. */
+  title: string;
   icon: string;
+  picture: string | null;
   description: string;
   visibility: 'public' | 'private';
   capacity: number;
@@ -65,6 +72,9 @@ export interface RoomSummary extends RoomInfo {
   notify: Notify;
   /** Kept above the other chats. */
   top: boolean;
+  favourite: boolean;
+  /** When a mute of your own ends by itself. */
+  quietUntil: string | null;
   mutedUntil: string | null;
   online: number;
   lastMessage: MessageView | null;
@@ -80,7 +90,9 @@ const toInfo = (
   person: PublicUser | null = null,
 ): RoomInfo => ({
   name: room.name,
+  title: titleOf(room),
   icon: room.icon,
+  picture: room.picture ?? null,
   description: room.description,
   visibility: room.visibility,
   capacity: room.capacity,
@@ -112,6 +124,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     private readonly views: MessageViews,
     private readonly notifications: NotificationsService,
     private readonly images: ImagesService,
+    private readonly stickers: StickersService,
     private readonly saved: SavedService,
     private readonly later: LaterService,
     private readonly reminders: RemindersService,
@@ -133,24 +146,16 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     const owned = { username, role: 'owner' as const };
     if ((await this.memberships.countDocuments(owned)) >= MAX_OWNED_ROOMS) {
       throw new ConflictException(
-        `You can own up to ${MAX_OWNED_ROOMS} rooms. Delete one first`,
+        `You can own up to ${MAX_OWNED_ROOMS} groups. Delete one first`,
       );
     }
     if (!this.createLimit.allow(username)) {
       throw new HttpException(
-        'You are making many rooms. Wait a few minutes.',
+        'You are making many groups. Wait a few minutes.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    let room: RoomDocument;
-    try {
-      room = await this.rooms.create({ ...dto, memberCount: 1 });
-    } catch (error) {
-      if (isDuplicateKey(error)) {
-        throw new ConflictException('That room name is already taken');
-      }
-      throw error;
-    }
+    const room = await this.save(dto);
     await this.members.welcome(
       await this.memberships.create({ ...owned, room: room.name }),
     );
@@ -158,7 +163,25 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     return toInfo(room);
   }
 
-  /** The rooms and conversations someone is in: kept on top, then the most recently active. */
+  /**
+   * A group gets an address that looks like its name. Private ones always have something
+   * random in it, so nobody can find out by trying that such a group exists. One that was
+   * public before keeps its address, because links to it are out there.
+   */
+  private async save(dto: CreateRoomDto): Promise<RoomDocument> {
+    const words = addressOf(dto.title);
+    let name = dto.visibility === 'private' || !words ? unique(words) : words;
+    for (let tries = 0; ; tries++) {
+      try {
+        return await this.rooms.create({ ...dto, name, memberCount: 1 });
+      } catch (error) {
+        if (!isDuplicateKey(error) || tries >= 5) throw error;
+        name = unique(words);
+      }
+    }
+  }
+
+  /** The groups and conversations someone is in: kept on top, then the most recently active. */
   async mine(username: string): Promise<RoomSummary[]> {
     const memberships = await this.members.roomsOf(username);
     const byRoom = new Map(memberships.map((member) => [member.room, member]));
@@ -180,6 +203,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
           role: member.role,
           notify: member.notify,
           top: !!member.top,
+          favourite: !!member.favourite,
+          quietUntil: member.quietUntil?.toISOString() ?? null,
           marked: !!member.markedUnread,
           mutedUntil: mutedUntil(member)?.toISOString() ?? null,
           online: this.live.presence.count(room.name),
@@ -247,7 +272,13 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
           $match: {
             visibility: { $ne: 'private' },
             closing: { $ne: true },
-            ...(text && { $or: [{ name: matches }, { description: matches }] }),
+            ...(text && {
+              $or: [
+                { title: matches },
+                { name: matches },
+                { description: matches },
+              ],
+            }),
           },
         },
         // Ids start with the time, so a new room without messages is not left at the end.
@@ -284,6 +315,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       role: me.role,
       notify: me.notify,
       top: !!me.top,
+      favourite: !!me.favourite,
+      quietUntil: me.quietUntil?.toISOString() ?? null,
       mutedUntil: mutedUntil(me)?.toISOString() ?? null,
       members,
     };
@@ -297,7 +330,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     if (!room) throw new NotFoundException(NO_ROOM);
     if (dto.capacity !== undefined && dto.capacity < room.memberCount) {
       throw new BadRequestException(
-        `${room.memberCount} people are already in this room`,
+        `${room.memberCount} people are already in this group`,
       );
     }
     const sent = Object.entries(dto).filter(([, value]) => value !== undefined);
@@ -310,6 +343,32 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       await this.notifications.forgetInvitesTo(name, { $nin: staff });
     }
     const info = toInfo(room);
+    this.live.toMembers(name, 'room:update', info);
+    this.live.publicRoomsChanged();
+    return info;
+  }
+
+  /** Changes or takes away the picture of a group. */
+  async setPicture(username: string, name: string, data: Buffer | null) {
+    if (isDirect(name)) throw new NotFoundException(NO_ROOM);
+    await this.members.need(name, username, 'admin');
+    let picture: string | undefined;
+    if (data) {
+      picture = await this.images.upload(data, username);
+      await this.images.claim(picture, username);
+    }
+    const before = await this.rooms.findOneAndUpdate(
+      { name, closing: { $ne: true } },
+      picture ? { $set: { picture } } : { $unset: { picture: 1 } },
+      { returnDocument: 'before' },
+    );
+    if (!before) {
+      if (picture) await this.images.remove([picture]);
+      throw new NotFoundException(NO_ROOM);
+    }
+    if (before.picture) await this.images.remove([before.picture]);
+    before.picture = picture;
+    const info = toInfo(before);
     this.live.toMembers(name, 'room:update', info);
     this.live.publicRoomsChanged();
     return info;
@@ -423,19 +482,23 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     await this.rooms.updateOne({ name }, { $set: { closing: true } });
     await this.memberships.deleteMany({ room: name });
     await this.live.closeRoom(name);
-    const files = await this.messages
-      .find({
-        room: name,
-        $or: [{ image: { $exists: true } }, { voice: { $exists: true } }],
-      })
-      .select('image voice');
+    const kinds = ['image', 'voice', 'file', 'sticker'];
+    const [room, files] = await Promise.all([
+      this.rooms.findOne({ name }),
+      this.messages
+        .find({
+          room: name,
+          $or: kinds.map((kind) => ({ [kind]: { $exists: true } })),
+        })
+        .select(kinds.join(' ')),
+    ]);
+    await this.messages.deleteMany({ room: name });
     await Promise.all([
-      this.images.remove(
-        files.flatMap(({ image, voice }) =>
-          [image, voice].flatMap((file) => file?.id ?? []),
-        ),
-      ),
-      this.messages.deleteMany({ room: name }),
+      this.images.remove([
+        ...filesIn(...files),
+        ...(room?.picture ? [room.picture] : []),
+      ]),
+      this.stickers.release(files.map((message) => message.sticker)),
       this.bans.deleteMany({ room: name }),
       this.mutes.deleteMany({ room: name }),
       this.reports.deleteMany({ room: name }),
@@ -450,3 +513,20 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     this.live.publicRoomsChanged();
   }
 }
+
+const MAX_WORDS = 23;
+const SIX_LETTERS = 36 ** 6;
+
+/** "Weekend Cricket!" becomes "weekend-cricket". Nothing is left of a name in Urdu. */
+const addressOf = (title: string) =>
+  title
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/\p{M}/gu, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-/, '')
+    .slice(0, MAX_WORDS)
+    .replace(/-$/, '');
+
+const unique = (words: string) =>
+  `${words || 'group'}-${randomInt(SIX_LETTERS).toString(36).padStart(6, '0')}`;

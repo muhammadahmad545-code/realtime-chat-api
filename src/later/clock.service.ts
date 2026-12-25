@@ -7,6 +7,7 @@ import {
 import { ChatService } from '../chat/chat.service';
 import { EventsService } from '../events/events.service';
 import { RemindersService } from '../reminders/reminders.service';
+import { MembersService } from '../rooms/members.service';
 import { LaterService } from './later.service';
 
 const EVERY_MS = 3000;
@@ -28,6 +29,7 @@ export class ClockService
     private readonly chat: ChatService,
     private readonly reminders: RemindersService,
     private readonly events: EventsService,
+    private readonly members: MembersService,
   ) {}
 
   onApplicationBootstrap() {
@@ -51,6 +53,7 @@ export class ClockService
       () => this.chat.removeExpired(),
       () => this.reminders.remindDue(),
       () => this.events.remindDue(),
+      () => this.members.endQuiet(),
     ]) {
       try {
         await job();

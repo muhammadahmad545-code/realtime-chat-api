@@ -15,7 +15,6 @@ import { inFuture } from '../common/time';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { MembersService } from '../rooms/members.service';
-import { Room } from '../rooms/rooms.schemas';
 import { Later, LaterDocument } from './later.schema';
 import { ChangeLaterDto, SendLaterDto } from './later.dto';
 
@@ -30,7 +29,6 @@ export class LaterService implements OnModuleInit {
 
   constructor(
     @InjectModel(Later.name) private readonly later: Model<Later>,
-    @InjectModel(Room.name) private readonly rooms: Model<Room>,
     private readonly chat: ChatService,
     private readonly members: MembersService,
     private readonly direct: DirectService,
@@ -184,13 +182,20 @@ export class LaterService implements OnModuleInit {
   }
 
   private async present(username: string, items: LaterDocument[]) {
-    const rooms = await this.rooms.find({
-      name: { $in: items.map((item) => item.room) },
-    });
-    const people = await this.direct.peopleIn(rooms, username);
+    const [chat, memberships] = await Promise.all([
+      this.direct.chatsCalled(
+        items.map((item) => item.room),
+        username,
+      ),
+      this.members.roomsOf(username),
+    ]);
+    const mine = new Set(memberships.map(({ room }) => room));
     return items.map((item) => ({
       _id: item.id,
-      room: { name: item.room, person: people.get(item.room) ?? null },
+      // A group may get a new name that is not for people who are out of it.
+      room: mine.has(item.room)
+        ? chat(item.room)
+        : { name: item.room, title: 'A group you are not in', person: null },
       content: item.content,
       sendAt: item.sendAt.toISOString(),
       problem: item.problem ?? null,

@@ -153,9 +153,18 @@ export function useChat() {
     as,
     get: (path: string, who = chat.ann) => as(who, 'get', path),
     send: (body: object, who = chat.ann) => as(who, 'post', '/chat/send', body),
-    /** Ann makes a room; the others join it. */
+    /** Ann makes a group with this name and address; the others join it. */
     makeRoom: async (name: string, others: Account[] = [], extra = {}) => {
-      await as(chat.ann, 'post', '/rooms', { name, ...extra }).expect(201);
+      // A group that starts private gets an address nobody can guess.
+      const { visibility, ...rest } = extra as { visibility?: string };
+      await as(chat.ann, 'post', '/rooms', { title: name, ...rest }).expect(
+        201,
+      );
+      if (visibility) {
+        await as(chat.ann, 'patch', `/rooms/${name}`, { visibility }).expect(
+          200,
+        );
+      }
       for (const other of others) {
         if ('visibility' in extra) {
           await as(chat.ann, 'post', `/rooms/${name}/invitations`, {

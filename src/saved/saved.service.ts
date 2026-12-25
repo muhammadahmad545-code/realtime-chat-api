@@ -10,7 +10,7 @@ import { Message } from '../chat/chat.schemas';
 import { MessageViews } from '../chat/message-views';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
-import { Member, Room } from '../rooms/rooms.schemas';
+import { Member } from '../rooms/rooms.schemas';
 import { Saved } from './saved.schema';
 
 export const MAX_SAVED = 200;
@@ -22,7 +22,6 @@ export class SavedService implements OnModuleInit {
     @InjectModel(Saved.name) private readonly saved: Model<Saved>,
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
-    @InjectModel(Room.name) private readonly rooms: Model<Room>,
     private readonly views: MessageViews,
     private readonly direct: DirectService,
     private readonly live: LiveService,
@@ -34,34 +33,34 @@ export class SavedService implements OnModuleInit {
 
   /** Only from chats the person is still in: after leaving, nothing can be read here. */
   async list(username: string) {
-    const [saved, memberships] = await Promise.all([
-      this.saved.find({ username }).sort({ _id: -1 }),
-      this.memberships.find({ username }),
-    ]);
-    const mine = new Set(memberships.map((member) => member.room));
-    const open = saved.filter(({ room }) => mine.has(room));
-    const [messages, rooms] = await Promise.all([
+    const open = await this.saved
+      .find(await this.open(username))
+      .sort({ _id: -1 });
+    const [messages, chat] = await Promise.all([
       this.messages.find({ _id: { $in: open.map((s) => s.messageId) } }),
-      this.rooms.find({ name: { $in: open.map((s) => s.room) } }),
+      this.direct.chatsCalled(
+        open.map((s) => s.room),
+        username,
+      ),
     ]);
-    const [views, people] = await Promise.all([
-      this.views.present(messages),
-      this.direct.peopleIn(rooms, username),
-    ]);
+    const views = await this.views.present(messages);
     const byId = new Map(views.map((view) => [view._id, view]));
     return open.flatMap(({ messageId, room }) => {
       const message = byId.get(messageId.toString());
       if (!message || message.deleted) return [];
-      return {
-        message,
-        room: { name: room, person: people.get(room) ?? null },
-      };
+      return { message, room: chat(room) };
     });
   }
 
   async ids(username: string): Promise<string[]> {
-    const saved = await this.saved.find({ username });
+    const saved = await this.saved.find(await this.open(username));
     return saved.map(({ messageId }) => messageId.toString());
+  }
+
+  /** After leaving a group its stars wait for the person to come back, but do not count. */
+  private async open(username: string) {
+    const memberships = await this.memberships.find({ username });
+    return { username, room: { $in: memberships.map((m) => m.room) } };
   }
 
   async add(username: string, id: string) {
@@ -74,9 +73,10 @@ export class SavedService implements OnModuleInit {
     if (!room || !(await this.memberships.exists({ room, username }))) {
       throw new NotFoundException('This message does not exist any more');
     }
-    if ((await this.saved.countDocuments({ username })) >= MAX_SAVED) {
+    const all = await this.saved.countDocuments(await this.open(username));
+    if (all >= MAX_SAVED) {
       throw new ConflictException(
-        `You can save up to ${MAX_SAVED} messages. Remove some first`,
+        `You can star up to ${MAX_SAVED} messages. Remove some first`,
       );
     }
     await this.saved.updateOne(

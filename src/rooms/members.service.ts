@@ -30,10 +30,11 @@ import {
   rank,
   Role,
   Room,
+  titleOf,
 } from './rooms.schemas';
 
 /** The same answer for a missing and a private room, so private rooms stay hidden. */
-export const NO_ROOM = 'This room does not exist, or it is private';
+export const NO_ROOM = 'This group does not exist, or it is private';
 const MAX_ROOMS_PER_PERSON = 200;
 
 export interface MemberView {
@@ -98,13 +99,13 @@ export class MembersService implements OnModuleInit {
         closing: { $ne: true },
       });
       if (!isPublic) throw new NotFoundException(NO_ROOM);
-      throw new ForbiddenException('Join the room first');
+      throw new ForbiddenException('Join the group first');
     }
     if (rank(member.role) < rank(role)) {
       throw new ForbiddenException(
         role === 'owner'
-          ? 'Only the owner of the room can do this'
-          : 'Only the owner and admins of the room can do this',
+          ? 'Only the owner of the group can do this'
+          : 'Only the owner and admins of the group can do this',
       );
     }
     return member;
@@ -114,7 +115,7 @@ export class MembersService implements OnModuleInit {
   async needVoice(room: string, username: string) {
     const member = await this.need(room, username);
     if (mutedUntil(member)) {
-      throw new ForbiddenException('You are muted in this room for now');
+      throw new ForbiddenException('You are muted in this group for now');
     }
     if (isDirect(room)) await this.direct.needOpen(room, username);
     return member;
@@ -153,7 +154,7 @@ export class MembersService implements OnModuleInit {
       if (!allowed) throw new NotFoundException(NO_ROOM);
     }
     if (await this.bans.exists({ room: name, username })) {
-      throw new ForbiddenException('You were removed from this room');
+      throw new ForbiddenException('You were removed from this group');
     }
     const joined = await this.members.countDocuments({
       username,
@@ -161,7 +162,9 @@ export class MembersService implements OnModuleInit {
       room: { $not: new RegExp(`^\\${DIRECT_PREFIX}`) },
     });
     if (joined >= MAX_ROOMS_PER_PERSON) {
-      throw new ConflictException('You are in too many rooms. Leave one first');
+      throw new ConflictException(
+        'You are in too many groups. Leave one first',
+      );
     }
 
     // Counting and adding in one step: the last free place cannot be given out twice.
@@ -178,7 +181,7 @@ export class MembersService implements OnModuleInit {
       },
       { $inc: { memberCount: 1 } },
     );
-    if (!place) throw new ConflictException('This room is full');
+    if (!place) throw new ConflictException('This group is full');
     try {
       // Leaving and coming back does not end a mute.
       const mute = await this.mutes.findOne({ room: name, username });
@@ -209,7 +212,7 @@ export class MembersService implements OnModuleInit {
     }
     if (member.role === 'owner') {
       throw new BadRequestException(
-        'You own this room. Make someone else the owner first, or delete it',
+        'You own this group. Make someone else the owner first, or delete it',
       );
     }
     await this.remove(room, username, 'left');
@@ -259,7 +262,7 @@ export class MembersService implements OnModuleInit {
     { role, muteMinutes }: ChangeMemberDto,
   ) {
     const target = await this.needRankOver(room, actor, username);
-    if (!target) throw new NotFoundException('They are not in this room');
+    if (!target) throw new NotFoundException('They are not in this group');
     const before = target.role;
     if (role) {
       await this.need(room, actor, 'owner');
@@ -281,7 +284,7 @@ export class MembersService implements OnModuleInit {
   async handOver(room: string, actor: string, username: string) {
     const me = await this.need(room, actor, 'owner');
     const target = await this.needRankOver(room, actor, username);
-    if (!target) throw new NotFoundException('They are not in this room');
+    if (!target) throw new NotFoundException('They are not in this group');
     // Only one of two hand-overs at the same moment finds an owner to replace.
     const mine = { room, username: actor };
     const { matchedCount } = await this.members.updateOne(
@@ -289,7 +292,7 @@ export class MembersService implements OnModuleInit {
       { $set: { role: 'admin' } },
     );
     if (!matchedCount) {
-      throw new ConflictException('This room has a new owner already');
+      throw new ConflictException('This group has a new owner already');
     }
     const done = await this.members.updateOne(
       { room, username },
@@ -297,7 +300,7 @@ export class MembersService implements OnModuleInit {
     );
     if (!done.matchedCount) {
       await this.members.updateOne(mine, { $set: { role: 'owner' } });
-      throw new NotFoundException('They are not in this room');
+      throw new NotFoundException('They are not in this group');
     }
     target.role = 'owner';
     target.mutedUntil = undefined;
@@ -320,10 +323,65 @@ export class MembersService implements OnModuleInit {
   /** What only matters to this person: notifications, and the place on their list. */
   async changeMine(room: string, username: string, dto: MyRoomDto) {
     const member = await this.need(room, username);
-    if (dto.notify) member.notify = dto.notify;
+    if (dto.quietMinutes && dto.notify !== 'off') {
+      throw new BadRequestException('Only a mute can end by itself');
+    }
+    if (dto.unmute) {
+      if (member.notify === 'off') member.notify = member.notifyAfter ?? 'all';
+      member.notifyAfter = undefined;
+      member.quietUntil = undefined;
+    } else if (dto.notify) {
+      // What counted before the mute, also when it is made longer.
+      const before =
+        member.notify === 'off' ? member.notifyAfter : member.notify;
+      const { quietMinutes } = dto;
+      member.notify = dto.notify;
+      member.notifyAfter = dto.notify === 'off' ? (before ?? 'all') : undefined;
+      member.quietUntil = quietMinutes
+        ? new Date(Date.now() + quietMinutes * 60_000)
+        : undefined;
+    }
+    if (dto.favourite !== undefined) {
+      member.favourite = dto.favourite || undefined;
+    }
     if (dto.top !== undefined) member.top = dto.top || undefined;
     await member.save();
     this.live.toUser(username, 'rooms');
+  }
+
+  /** Groups that both of them are in, which both can see anyway. */
+  async inCommon(one: string, other: string) {
+    const mine = await this.members.find({ username: one }).distinct('room');
+    const both = await this.members
+      .find({ username: other, room: { $in: mine } })
+      .distinct('room');
+    const groups = await this.rooms
+      .find({ name: { $in: both.filter((name) => !isDirect(name)) } })
+      .sort({ lastMessageId: -1 });
+    return groups
+      .filter((group) => !group.closing)
+      .map((group) => ({
+        name: group.name,
+        title: titleOf(group),
+        icon: group.icon,
+        picture: group.picture ?? null,
+      }));
+  }
+
+  /** Chats that were muted for some hours tell people about messages again. */
+  async endQuiet() {
+    const over = await this.members.find({ quietUntil: { $lte: new Date() } });
+    for (const { _id, username, quietUntil, notifyAfter } of over) {
+      // Not when it was changed in this very moment.
+      const { modifiedCount } = await this.members.updateOne(
+        { _id, quietUntil },
+        {
+          $set: { notify: notifyAfter ?? 'all' },
+          $unset: { quietUntil: 1, notifyAfter: 1 },
+        },
+      );
+      if (modifiedCount) this.live.toUser(username, 'rooms');
+    }
   }
 
   // ---- Invitations ----
@@ -354,11 +412,11 @@ export class MembersService implements OnModuleInit {
     }
     username = (await this.users.byUsername(username)).username;
     if (await this.members.exists({ room, username })) {
-      throw new ConflictException('They are already in this room');
+      throw new ConflictException('They are already in this group');
     }
     if (await this.bans.exists({ room, username })) {
       throw new ConflictException(
-        'They are not allowed back in. Allow them again in the room settings first',
+        'They are not allowed back in. Allow them again in the group info first',
       );
     }
     if (await this.direct.isBlocked(username, actor)) {

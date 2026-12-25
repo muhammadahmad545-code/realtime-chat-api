@@ -1,19 +1,24 @@
 import { getModelToken } from '@nestjs/mongoose';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { connect as openSocket, Socket as Line } from 'net';
 import { Model } from 'mongoose';
 import { AuthService } from '../src/auth/auth.service';
 import { SignIn } from '../src/auth/session.schema';
 import { Message } from '../src/chat/chat.schemas';
 import { DirectService } from '../src/direct/direct.service';
+import { ImagePart } from '../src/images/image-part.schema';
 import { Image } from '../src/images/image.schema';
-import { MAX_BYTES_FIRST_DAY } from '../src/images/images.service';
+import {
+  ImagesService,
+  MAX_BYTES_FIRST_DAY,
+} from '../src/images/images.service';
 import { Slots } from '../src/images/slots';
 import { ClockService } from '../src/later/clock.service';
 import { Later } from '../src/later/later.schema';
 import { MAX_CONNECTIONS } from '../src/live/live.service';
 import { Ban, Member, Room } from '../src/rooms/rooms.schemas';
 import { RoomsService } from '../src/rooms/rooms.service';
+import { pace } from '../src/slow-requests';
 import { User } from '../src/users/user.schema';
 import {
   Account,
@@ -44,6 +49,35 @@ describe('holes that were closed', () => {
     (await as(from, 'post', '/direct', { username: to.username })).body
       .name as string;
 
+  it('ends requests that never send what they announced', async () => {
+    const normal = { ...pace };
+    Object.assign(pace, { lookEvery: 200, small: 300 });
+    try {
+      const { hostname, port } = new URL(chat.t.url);
+      const closed = (path: string, type: string) =>
+        new Promise<string>((resolve) => {
+          let answer = '';
+          const socket = openSocket(Number(port), hostname, () =>
+            socket.write(
+              `POST ${path} HTTP/1.1\r\nHost: x\r\nContent-Type: ${type}\r\nContent-Length: 90000\r\n\r\n{`,
+            ),
+          );
+          socket.on('data', (data) => (answer += String(data)));
+          socket.on('error', () => {});
+          socket.on('close', () => resolve(answer));
+        });
+      const [text, file] = await Promise.all([
+        closed('/auth/login', 'application/json'),
+        closed('/chat/files', 'multipart/form-data; boundary=x'),
+      ]);
+      expect(text).toBe('');
+      // Refused at once, and not kept open afterwards.
+      expect(file).toContain(' 401 ');
+    } finally {
+      Object.assign(pace, normal);
+    }
+  });
+
   describe('files', () => {
     const lines: Line[] = [];
     afterEach(() => lines.splice(0).forEach((line) => line.destroy()));
@@ -56,7 +90,7 @@ describe('holes that were closed', () => {
       lines.push(line);
       line.write(
         `POST ${path} HTTP/1.1\r\nHost: x\r\nAuthorization: ${bearer(who)}\r\n` +
-          'Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 1000000\r\n\r\n--x\r\n',
+          'Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 2700000\r\n\r\n--x\r\n',
       );
       return line;
     };
@@ -68,13 +102,54 @@ describe('holes that were closed', () => {
         .attach('image', PNG, 'a.png');
 
     it('only a few can be on their way per person', async () => {
+      const images = chat.t.app.get(ImagesService);
+      images.patience = 0;
       const slow = [1, 2, 3].map(() => begin(chat.ann));
       await pause(300);
       await upload().expect(429);
       await upload(chat.bob).expect(201);
+      // With some patience it goes through as soon as there is room.
+      images.patience = 5000;
+      const waiting = upload().expect(201);
       slow.forEach((line) => line.destroy());
-      await pause(300);
-      await upload().expect(201);
+      await waiting;
+    });
+
+    it('are kept in pieces, and nothing stays of the ones never used', async () => {
+      const big = Buffer.concat([PNG, randomBytes(700_000)]);
+      const { body } = await chat.t
+        .http()
+        .post('/chat/images')
+        .set('Authorization', bearer(chat.ann))
+        .attach('image', big, 'a.png')
+        .expect(201);
+      const parts = model<ImagePart>(ImagePart.name);
+      expect(await parts.countDocuments()).toBe(3);
+      const get = (range?: string) => {
+        const ask = chat.t.http().get(`/images/${body.id}`);
+        return (range ? ask.set('Range', range) : ask)
+          .buffer()
+          .responseType('blob');
+      };
+      const all = await get().expect(200);
+      expect(big.equals(all.body as Buffer)).toBe(true);
+      const some = await get('bytes=262000-530000').expect(206);
+      expect(big.subarray(262_000, 530_001).equals(some.body as Buffer)).toBe(
+        true,
+      );
+      const last = await get('bytes=-10').expect(206);
+      expect(big.subarray(-10).equals(last.body as Buffer)).toBe(true);
+
+      const images = chat.t.app.get(ImagesService);
+      await images.clean();
+      expect(await parts.countDocuments()).toBe(3);
+      await parts.updateMany({}, { $set: { createdAt: new Date(0) } });
+      await images.clean();
+      expect(await parts.countDocuments()).toBe(3);
+      // As the database does after an hour.
+      await model<Image>(Image.name).deleteMany({});
+      await images.clean();
+      expect(await parts.countDocuments()).toBe(0);
     });
 
     it('cannot come with an endless number of other fields', async () => {
@@ -135,6 +210,24 @@ describe('holes that were closed', () => {
     });
   });
 
+  it('whoever is out of a group learns nothing about it from their own notes', async () => {
+    const { _id } = await say('Keep this', chat.bob);
+    await as(chat.bob, 'put', `/saved/${_id}`).expect(204);
+    await as(chat.bob, 'post', '/later', {
+      room: 'general',
+      content: 'Tomorrow',
+      sendAt: new Date(Date.now() + 3600_000).toISOString(),
+    }).expect(201);
+    await as(chat.ann, 'delete', '/rooms/general/members/bob?ban=true').expect(
+      204,
+    );
+    await as(chat.ann, 'patch', '/rooms/general', { title: 'New secret' });
+    const [later] = (await get('/later', chat.bob)).body;
+    expect(later).toMatchObject({ content: 'Tomorrow' });
+    expect(JSON.stringify(later)).not.toMatch(/secret/);
+    expect((await get('/saved/ids', chat.bob)).body).toEqual([]);
+  });
+
   it('a mute lasts after leaving and coming back, or being removed', async () => {
     await member('bob', { muteMinutes: 10 });
     await as(chat.bob, 'post', '/rooms/general/leave').expect(204);
@@ -182,8 +275,8 @@ describe('holes that were closed', () => {
     const no = [
       ['patch', '/rooms/general', { description: null }],
       ['patch', '/rooms/general', { icon: null }],
-      ['post', '/rooms', { name: 'other', visibility: null }],
-      ['post', '/rooms', { name: 'other', capacity: null }],
+      ['post', '/rooms', { title: 'other', visibility: null }],
+      ['post', '/rooms', { title: 'other', capacity: null }],
       ['patch', '/users/me', { name: null }],
       ['patch', '/rooms/general/me', { top: null }],
       ['post', '/chat/send', { room: 'general', content: 'x', clientId: null }],
@@ -299,7 +392,7 @@ describe('holes that were closed', () => {
     expect(await ask(socket, 'join', open)).toEqual({
       ok: false,
       status: 403,
-      error: 'Join the room first',
+      error: 'Join the group first',
     });
     expect((await get('/rooms', dan)).body).toEqual([]);
     await as(dan, 'post', '/rooms/general/join').expect(204);
@@ -355,11 +448,13 @@ describe('holes that were closed', () => {
     await model<Member>(Member.name).deleteMany({ room: 'general' });
     await get('/chat/general').expect(404);
     await as(chat.bob, 'post', '/rooms/general/join').expect(404);
-    await as(chat.bob, 'post', '/rooms', { name: 'general' }).expect(409);
+    const other = await as(chat.bob, 'post', '/rooms', { title: 'general' });
+    expect(other.body.name).not.toBe('general');
+    await as(chat.bob, 'delete', `/rooms/${other.body.name}`).expect(204);
     expect((await get('/discover')).body).toEqual([]);
 
     await chat.t.app.get(RoomsService).onApplicationBootstrap();
-    await as(chat.bob, 'post', '/rooms', { name: 'general' }).expect(201);
+    await as(chat.bob, 'post', '/rooms', { title: 'general' }).expect(201);
     expect((await get('/chat/general', chat.bob)).body.messages).toEqual([]);
   });
 

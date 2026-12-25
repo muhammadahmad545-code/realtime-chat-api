@@ -21,7 +21,12 @@ import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
 import { PushService } from '../push/push.service';
 import { UserDocument } from '../users/user.schema';
-import { Profile, toProfile, UsersService } from '../users/users.service';
+import {
+  Profile,
+  isReserved,
+  toProfile,
+  UsersService,
+} from '../users/users.service';
 import {
   ChangePasswordDto,
   LoginDto,
@@ -77,8 +82,7 @@ export class AuthService implements OnModuleInit {
 
   async register(dto: RegisterDto, avatar?: Buffer, userAgent?: string) {
     this.mustBeStrong(dto.password, dto.username);
-    // In a message, @everyone means everybody in the room.
-    if (dto.username.toLowerCase() === 'everyone') {
+    if (isReserved(dto.username)) {
       throw new ConflictException('That username is already taken');
     }
     if (avatar) this.images.checkType(avatar);

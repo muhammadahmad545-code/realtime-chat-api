@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammadahmad545-code/realtime-chat-api/actions/workflows/ci.yml)
 
-The server of a real-time chat: accounts, public and private rooms, direct messages, roles, live messages with replies and reactions, notifications and moderation. Built with NestJS, Socket.IO and MongoDB.
+The server of a real-time chat: accounts, public and private groups, direct messages, roles, live messages with replies, reactions, documents and stickers, notifications and moderation. Built with NestJS, Socket.IO and MongoDB.
 
 The website that uses it is [realtime-chat-ui](https://github.com/muhammadahmad545-code/realtime-chat-ui), where you can also see screenshots.
 
@@ -21,20 +21,23 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 
 ## What it does
 
-- **Accounts**: sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
+In the code, the addresses and the database a group is called a room.
+
+- **Accounts**: every username exists once, and can be checked before signing up. Sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
 - **Profiles**: picture, display name, status and a short description.
-- **Rooms**: public rooms anyone can find and join, or private rooms with an invitation link or personal invitation. Each has an owner, admins, a description, an emoji and a limit on the number of people.
-- **Direct messages**: a conversation between two people, without a room. It can be hidden, and people can be blocked.
-- **Messages**: text, pictures and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
+- **Groups**: public groups anyone can find and join, or private groups with an invitation link or personal invitation. Each has a name, an owner, admins, a description, a picture or an emoji and a limit on the number of people. Several groups may have the same name: the server gives each its own address.
+- **Direct messages**: a conversation between two people. It can be hidden, and people can be blocked.
+- **Messages**: text, pictures, documents, stickers and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
+- **Stickers**: a set that is always there, and up to 50 of your own, made from a picture or kept from a message.
 - **Polls**: one or several answers, votes can be changed, and whoever made a poll or an admin can end it.
 - **Events**: something to meet for, with a time and a place. People say if they come and are reminded half an hour before.
 - **Reminders**: be told about a message again at the time you choose.
 - **Send later**: a message goes out at the time you choose, also when you are offline then.
-- **Disappearing messages**: a room or conversation can delete new messages for everyone after a day, a week or 30 days.
-- **Find things**: search all your chats at once, or list the pictures, recordings and links of one.
-- **For yourself**: save messages to a private list, keep chats at the top, and mark them as unread.
+- **Disappearing messages**: a group or conversation can delete new messages for everyone after a day, a week or 30 days.
+- **Find things**: search all your chats at once, or list the pictures, documents, recordings and links of one.
+- **For yourself**: star messages for a private list, mark chats as favourites, keep chats at the top, and mark them as unread.
 - **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
-- **Notifications**: mentions (also of `@everyone`), answers, invitations and reports, with a setting per room. They also reach a closed website through Web Push, and can be paused.
+- **Notifications**: mentions (also of `@everyone`), answers, invitations and reports, with a setting per chat: everything, only mentions, or nothing, for a while or always. Ending a mute brings back what was chosen before. They also reach a closed website through Web Push, and can be paused.
 - **Moderation**: mute, remove or ban people, delete messages, handle reports.
 
 ## Who may do what
@@ -42,8 +45,8 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 | | Member | Admin | Owner |
 |---|---|---|---|
 | Read, write, react, vote, report | yes | yes | yes |
-| Invite people | public rooms | yes | yes |
-| Description, emoji, pins, invitation link, reports, `@everyone`, disappearing messages | | yes | yes |
+| Invite people | public groups | yes | yes |
+| Name, picture, description, pins, invitation link, reports, `@everyone`, disappearing messages | | yes | yes |
 | Mute, remove, ban, delete messages, end polls, cancel events | | members | everyone |
 | Roles, private or public, size, hand over, delete | | | yes |
 
@@ -84,27 +87,27 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - The recovery code is random (98 bits), stored only as a hash, works once, and ends all sign-ins when used.
 - The app does not start on a live site without a strong `JWT_SECRET`.
 - Someone who is removed from a room stops getting its events on all devices immediately.
-- Uploads are checked by their real content, not their name, limited per person and day (less on an account's first day), and served in a way that cannot run as a page.
-- Only a limited number of files is in memory at one moment, coming in or going out, so slow or endless requests cannot use it up. A person can have 20 live connections.
+- Uploads are checked by their real content, not only their name, limited per person and day (less on an account's first day), and served in a way that cannot run as a page. Documents are always saved, never opened by the server's address. They are not checked for viruses.
+- Files are stored and sent in pieces of 256 KB, and only so much is in memory at one moment, per person, per address and in total. Big and small files have separate room, and whoever stops sending or receiving is cut off. The same goes for any other request that announces something and never sends it. A person can have 20 live connections.
 - When the database is nearly full, files are refused first, and messages and sign-ups only at the very end.
 - A mute stays when someone leaves and comes back. When an admin is removed, the invitations and the link they know stop working.
 - Only a bad token ends a sign-in. A database that is away for a moment does not sign anybody out.
 - Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
 - Push addresses must belong to a known browser maker, so the server cannot be used to call other addresses. They are removed when the sign-in ends.
 - Deleting a message really removes its text, picture or recording. The one exception is a message that was reported: the report keeps the text until it is closed, for at most 90 days. Deleting an account takes the name off all its messages.
-- Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad".
+- The address of a private group ends in random letters, so nobody can guess it or find out that a group with this name exists. A public group that is made private later keeps the address it had.
+- Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad". Names such as "admin" and "support" cannot be taken.
 
 ### Limits to know about
 
 - Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as the Redis adapter for Socket.IO.
 - Messages for later, reminders and disappearing messages need a running server. If a free host puts it to sleep, they are handled as soon as it wakes up.
 - Disappearing messages are gone from the database, but nobody can take back a screenshot or a forwarded copy.
-- Room names are unique, so someone who tries to make a room called `secret` learns that the name is taken, also when that room is private. They cannot see anything else about it.
-- Links to pictures and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
+- Links to pictures, documents and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
 - Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
 - Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
 - Messages are not end-to-end encrypted: whoever runs the server and its database could read them.
-- Reports go to the people who run the room, but not to the person the report is about, unless nobody else runs the room. There is no moderator above all rooms, and direct messages can only be blocked, not reported.
+- Reports go to the people who run the group, but not to the person the report is about, unless nobody else runs the group. There is no moderator above all groups, and direct messages can only be blocked, not reported.
 - There are no voice calls. For groups they need a media server (SFU) and a TURN relay, which cost money to run reliably.
 - There are no link previews. Fetching any address a user types is a security risk that needs its own protected service.
 
@@ -114,18 +117,19 @@ Send the token as `Authorization: Bearer <token>`. Try every endpoint in the doc
 
 | Group | Endpoints |
 |---|---|
-| Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me` · `GET, DELETE /auth/sessions` |
+| Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me`, `/auth/free/:username` · `GET, DELETE /auth/sessions` |
 | People | `GET /users?q=` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete` |
-| Rooms | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread` · `PUT /rooms/:room/timer` |
+| Groups | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `PUT, DELETE /rooms/:room/picture` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread` · `PUT /rooms/:room/timer` |
 | Direct messages | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username` |
 | Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
 | Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
-| Messages | `POST /chat/send`, `/chat/images`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `shared?kind=&before=`, `reports` · `GET /search?q=` |
+| Messages | `POST /chat/send`, `/chat/images`, `/chat/files`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `shared?kind=&before=`, `reports` · `GET /search?q=` |
 | Messages for later | `GET, POST /later` · `PATCH, DELETE /later/:id` · `POST /later/:id/send` |
 | Events | Made with `eventAt` and `eventPlace` in `POST /chat/send` · `GET /events`, `/rooms/:room/events` · `PUT /events/:id/answer` · `POST /events/:id/cancel` |
 | Reminders | `GET /reminders` · `PUT, DELETE /reminders/:id` |
 | Push notifications | `GET, PUT, DELETE /push` · `PUT /push/pause` |
-| Saved messages | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id` |
+| Stickers | `GET, POST /stickers` · `POST /stickers/from/:messageId` · `DELETE /stickers/:id` |
+| Starred messages | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id` |
 | Other | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health` |
 
 ## Live events
@@ -139,7 +143,7 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 |---|---|---|
 | `join` | `room`, `join?` | Opens a room, and joins it if it is public, unless `join` is `false`. Answers with `online` and `readers` (each person's last read message) |
 | `leave` | `room` | Closes it on this device; you stay a member |
-| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `voiceId?`, `pollOptions?` or `eventAt?` | Answers with the saved `message` |
+| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `fileId?`, `voiceId?`, `sticker?`, `pollOptions?` or `eventAt?` | Answers with the saved `message` |
 | `typing` | `room`, `typing` | |
 | `seen` | `room`, `messageId` | You have read up to this message |
 | `browse` | `on` | Start or stop hearing about changes to the public rooms |
@@ -150,10 +154,11 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 | `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
 | `message:update` | A message was edited, deleted, pinned, or got a reaction, a vote or an answer | People who have it open; edits and deletions go to all members |
 | `messages:gone` | Messages disappeared by themselves | All members |
+| `ready` | This connection now hears everything. Load your lists now, not before | You, on this connection |
 | `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
 | `profile` | Someone changed their name, picture or status | People who share a room with them |
 | `discover` | Public rooms were added, changed or removed | People who sent `browse` |
-| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `later`, `reminders`, `pause` | Something changed for you | You, on all your devices |
+| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `stickers`, `later`, `reminders`, `pause` | Something changed for you | You, on all your devices |
 
 ## Settings
 

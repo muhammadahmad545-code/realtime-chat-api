@@ -21,11 +21,12 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { loadAuthAttempts } from '../config';
 import { FileUpload } from '../images/upload';
 import { UserDocument } from '../users/user.schema';
-import { toProfile } from '../users/users.service';
+import { toProfile, UsersService } from '../users/users.service';
 import {
   ChangePasswordDto,
   ConfirmDto,
   LoginDto,
+  NewNameDto,
   RecoverDto,
   RegisterDto,
 } from './auth.dto';
@@ -40,7 +41,10 @@ export const LimitAttempts = () =>
 @Controller('auth')
 @UseGuards(ThrottlerGuard)
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly users: UsersService,
+  ) {}
 
   @Post('register')
   @LimitAttempts()
@@ -56,6 +60,17 @@ export class AuthController {
     @Headers('user-agent') userAgent?: string,
   ) {
     return this.auth.register(dto, avatar?.buffer, userAgent);
+  }
+
+  @Get('free/:username')
+  // Someone who is choosing a name asks after every pause in typing.
+  @Throttle({ default: { ttl: 60_000, limit: 40 } })
+  @ApiOperation({
+    summary: 'Is this username free?',
+    description: 'If not, the answer has some similar ones that are.',
+  })
+  isFree(@Param() { username }: NewNameDto) {
+    return this.users.isFree(username);
   }
 
   @Post('login')

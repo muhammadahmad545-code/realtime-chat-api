@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { Server, ServerOptions } from 'socket.io';
 import { APP_CONFIG, AppConfig } from './config';
+import { noEndlessRequests } from './slow-requests';
 
 /** Socket.IO with the same allowed websites as the REST API. */
 class ChatIoAdapter extends IoAdapter {
@@ -32,6 +33,7 @@ export function setupApp(app: NestExpressApplication): AppConfig {
   const config = app.get<AppConfig>(APP_CONFIG);
 
   app.set('trust proxy', config.trustProxy);
+  app.use(noEndlessRequests);
   app.use(helmet());
   app.enableCors({ origin: config.clientOrigins });
   app.useGlobalPipes(
@@ -43,6 +45,8 @@ export function setupApp(app: NestExpressApplication): AppConfig {
   );
   app.useWebSocketAdapter(new ChatIoAdapter(app, config.clientOrigins));
   app.enableShutdownHooks();
+  // Enough for the biggest document on a slow phone. `noEndlessRequests` ends stuck ones sooner.
+  app.getHttpServer().requestTimeout = 30 * 60_000;
 
   const document = SwaggerModule.createDocument(
     app,

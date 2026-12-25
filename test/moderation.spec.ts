@@ -137,7 +137,7 @@ describe('running a room', () => {
     expect((await get('/rooms', chat.bob)).body).toEqual([]);
     expect((await get('/notifications', chat.bob)).body.items).toEqual([]);
     // A new room with the same name starts empty.
-    await as(chat.bob, 'post', '/rooms', { name: 'general' }).expect(201);
+    await as(chat.bob, 'post', '/rooms', { title: 'general' }).expect(201);
     expect((await get('/chat/general', chat.bob)).body.messages).toEqual([]);
   });
 

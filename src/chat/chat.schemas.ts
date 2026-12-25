@@ -25,6 +25,19 @@ export class MessageVoice {
   seconds: number;
 }
 
+/** A document. Its name and size are what the server saw, not what the sender says. */
+@Schema({ _id: false })
+export class MessageFile {
+  @Prop({ required: true })
+  id: string;
+
+  @Prop({ required: true })
+  name: string;
+
+  @Prop({ required: true })
+  size: number;
+}
+
 @Schema({ _id: false })
 export class Vote {
   /** Place in the list of options. */
@@ -113,6 +126,13 @@ export class Message {
   @Prop({ type: SchemaFactory.createForClass(MessageVoice) })
   voice?: MessageVoice;
 
+  @Prop({ type: SchemaFactory.createForClass(MessageFile) })
+  file?: MessageFile;
+
+  /** A name from the pack that everybody has, or the id of an image. */
+  @Prop()
+  sticker?: string;
+
   @Prop({ type: SchemaFactory.createForClass(Poll) })
   poll?: Poll;
 
@@ -130,7 +150,7 @@ export class Message {
   @Prop({ type: [String], default: undefined })
   mentions?: string[];
 
-  /** Written for everyone in the room, with @everyone. */
+  /** Written for everyone in the group, with @everyone. */
   @Prop()
   everyone?: boolean;
 
@@ -153,7 +173,7 @@ export class Message {
   @Prop({ type: Date })
   pinnedAt?: Date;
 
-  /** In rooms where messages disappear: when this one does. */
+  /** In chats where messages disappear: when this one does. */
   @Prop({ type: Date })
   expiresAt?: Date;
 
@@ -180,9 +200,29 @@ MessageSchema.index(
   { partialFilterExpression: { pinnedAt: { $exists: true } } },
 );
 
+// To know whether a sticker is still needed.
+MessageSchema.index({ sticker: 1 }, { sparse: true });
+
 /** What a message says in lists and notifications. */
 export const shortText = ({
   content,
   voice,
-}: Pick<Message, 'content'> & { voice?: object | null }) =>
-  content || (voice ? 'Sent a voice message' : 'Sent a picture');
+  file,
+  sticker,
+}: Pick<Message, 'content'> & {
+  voice?: object | null;
+  file?: { name: string } | null;
+  sticker?: string | null;
+}) => {
+  if (content) return content;
+  if (voice) return 'Sent a voice message';
+  if (sticker) return 'Sent a sticker';
+  return file ? `Sent ${file.name}` : 'Sent a picture';
+};
+
+type Files = Pick<Message, 'image' | 'voice' | 'file'>;
+/** Ids of the files that belong to messages, and go when they go. */
+export const filesIn = (...messages: Files[]): string[] =>
+  messages.flatMap(({ image, voice, file }) =>
+    [image, voice, file].flatMap((one) => one?.id ?? []),
+  );

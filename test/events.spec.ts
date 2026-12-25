@@ -332,7 +332,7 @@ describe('events, reminders and notifications while the website is closed', () =
         {
           endpoint,
           note: {
-            title: 'ann in #general',
+            title: 'ann in general',
             body: 'Hello Bob',
             tag: 'chat:general',
             url: `/chat/general?message=${message._id}`,
@@ -348,7 +348,7 @@ describe('events, reminders and notifications while the website is closed', () =
       await settled();
       expect(sent.slice(1).map(({ note }) => note.title)).toEqual([
         'ann',
-        'ann invites you to #hidden',
+        'ann invites you to hidden',
       ]);
     });
 

@@ -65,13 +65,16 @@ export class AccountController {
   }
 
   @Get(':username')
-  @ApiOperation({ summary: 'Someone’s profile' })
+  @ApiOperation({
+    summary: 'Someone’s profile, and the groups you are both in',
+  })
   async profile(@Me() me: string, @Param() { username }: UsernameDto) {
     const user = await this.users.byUsername(username);
-    return {
-      ...toProfile(user),
-      blocked: await this.direct.isBlocked(me, user.username),
-    };
+    const [blocked, groups] = await Promise.all([
+      this.direct.isBlocked(me, user.username),
+      user.username === me ? [] : this.members.inCommon(me, user.username),
+    ]);
+    return { ...toProfile(user), blocked, groups };
   }
 
   @Get('me/blocked')
@@ -132,7 +135,7 @@ export class AccountController {
   @ApiOperation({
     summary: 'Delete your account',
     description:
-      'Your messages stay as "Deleted account". Rooms you own go to the most senior member, or are deleted when nobody else is in them.',
+      'Your messages stay as "Deleted account". Groups you own go to the most senior member, or are deleted when nobody else is in them.',
   })
   async remove(
     @CurrentUser() user: UserDocument,

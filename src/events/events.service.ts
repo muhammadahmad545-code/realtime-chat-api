@@ -10,7 +10,7 @@ import { ChatService } from '../chat/chat.service';
 import { MessageViews } from '../chat/message-views';
 import { DirectService } from '../direct/direct.service';
 import { MembersService } from '../rooms/members.service';
-import { Member, Room } from '../rooms/rooms.schemas';
+import { Member } from '../rooms/rooms.schemas';
 import { CANCELLED, EventNews } from './event-news';
 
 const LIST_SIZE = 50;
@@ -23,7 +23,6 @@ export class EventsService {
   constructor(
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
-    @InjectModel(Room.name) private readonly rooms: Model<Room>,
     private readonly chat: ChatService,
     private readonly members: MembersService,
     private readonly views: MessageViews,
@@ -111,15 +110,14 @@ export class EventsService {
       })
       .sort({ 'event.startsAt': 1 })
       .limit(LIST_SIZE);
-    const [messages, rooms] = await Promise.all([
+    const [messages, chat] = await Promise.all([
       this.views.present(found),
-      this.rooms.find({ name: { $in: found.map((message) => message.room) } }),
+      this.direct.chatsCalled(
+        found.map((message) => message.room),
+        username,
+      ),
     ]);
-    const people = await this.direct.peopleIn(rooms, username);
-    return messages.map((message) => ({
-      message,
-      room: { name: message.room, person: people.get(message.room) ?? null },
-    }));
+    return messages.map((message) => ({ message, room: chat(message.room) }));
   }
 
   /** Half an hour before it starts. */

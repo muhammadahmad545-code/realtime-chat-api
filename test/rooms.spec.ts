@@ -4,34 +4,40 @@ describe('rooms', () => {
   const { chat, as, get, send, enter, makeRoom } = useChat();
 
   describe('making and finding', () => {
-    it('makes you the owner, and names are unique', async () => {
+    it('makes you the owner, and every address is unique', async () => {
       const res = await as(chat.ann, 'post', '/rooms', {
-        name: 'cricket',
+        title: ' Cricket ',
         description: ' Every Sunday ',
         icon: '🏏',
         capacity: 11,
       }).expect(201);
       expect(res.body).toMatchObject({
         name: 'cricket',
+        title: 'Cricket',
         description: 'Every Sunday',
         icon: '🏏',
         visibility: 'public',
         capacity: 11,
         memberCount: 1,
       });
-      await as(chat.bob, 'post', '/rooms', { name: 'cricket' }).expect(409);
+      const second = await as(chat.cat, 'post', '/rooms', { title: 'Cricket' });
+      expect(second.body.title).toBe('Cricket');
+      expect(second.body.name).toMatch(/^cricket-[a-z0-9]{6}$/);
       const [mine] = (await get('/rooms')).body;
       expect(mine).toMatchObject({ name: 'cricket', role: 'owner', unread: 0 });
       expect((await get('/rooms', chat.bob)).body).toEqual([]);
     });
 
     it.each([
-      ['a bad name', { name: 'Big Room' }],
-      ['text as icon', { name: 'x', icon: 'ab' }],
-      ['two emoji', { name: 'x', icon: '🏏🏏' }],
-      ['a tiny room', { name: 'x', capacity: 1 }],
-      ['a huge room', { name: 'x', capacity: 5000 }],
-      ['a made-up owner', { name: 'x', owner: 'bob' }],
+      ['no name', { icon: '🏏' }],
+      ['an empty name', { title: ' \u200b ' }],
+      ['a very long name', { title: 'x'.repeat(51) }],
+      ['an address of your own', { title: 'x', name: 'mine' }],
+      ['text as icon', { title: 'x', icon: 'ab' }],
+      ['two emoji', { title: 'x', icon: '🏏🏏' }],
+      ['a tiny room', { title: 'x', capacity: 1 }],
+      ['a huge room', { title: 'x', capacity: 5000 }],
+      ['a made-up owner', { title: 'x', owner: 'bob' }],
     ])('refuses %s', async (_, body) => {
       await as(chat.ann, 'post', '/rooms', body).expect(400);
     });
@@ -97,7 +103,7 @@ describe('rooms', () => {
       const { joined } = await enter(chat.cat, 'small');
       expect(joined).toEqual({
         ok: false,
-        error: 'This room is full',
+        error: 'This group is full',
         status: 409,
       });
     });

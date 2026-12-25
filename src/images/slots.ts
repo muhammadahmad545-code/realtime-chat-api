@@ -1,3 +1,5 @@
+const LOOK_AGAIN_MS = 200;
+
 /** Limits how much is held in memory at one moment, in total and per person or address. */
 export class Slots {
   private total = 0;
@@ -25,5 +27,29 @@ export class Slots {
       if (left) this.byKey.set(key, left);
       else this.byKey.delete(key);
     };
+  }
+}
+
+/**
+ * Waits a moment for room in all of these. Null when there is none, or when whoever
+ * asked has gone.
+ */
+export async function takeSoon(
+  wanted: { slots: Slots; key: string; size: number }[],
+  patience: number,
+  gone: () => boolean,
+): Promise<(() => void) | null> {
+  for (const end = Date.now() + patience; ; ) {
+    const taken: (() => void)[] = [];
+    for (const { slots, key, size } of wanted) {
+      const done = slots.take(key, size);
+      if (done) taken.push(done);
+    }
+    const release = () => taken.forEach((done) => done());
+    if (taken.length === wanted.length) return release;
+    release();
+    if (Date.now() >= end || gone()) return null;
+    await new Promise((next) => setTimeout(next, LOOK_AGAIN_MS));
+    if (gone()) return null;
   }
 }

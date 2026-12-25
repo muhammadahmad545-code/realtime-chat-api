@@ -19,6 +19,7 @@ import {
   Member,
   Room,
   RoomDocument,
+  titleOf,
 } from '../rooms/rooms.schemas';
 import { PublicUser, UsersService } from '../users/users.service';
 import { Block } from './block.schema';
@@ -30,6 +31,14 @@ const GONE: PublicUser = {
   avatar: null,
   status: '',
 };
+
+/** How a list names the chat that something is from. */
+export interface ChatName {
+  name: string;
+  /** Of a group. */
+  title: string;
+  person: PublicUser | null;
+}
 
 /** Usernames never contain a space. */
 const pairOf = (a: string, b: string) => [a, b].sort().join(' ');
@@ -150,7 +159,7 @@ export class DirectService implements OnModuleInit {
   /** Takes a conversation off someone's list until the next message. */
   async hide(me: string, name: string) {
     if (!isDirect(name))
-      throw new BadRequestException('Leave the room instead');
+      throw new BadRequestException('Leave the group instead');
     const room = await this.rooms.findOne({ name });
     const { matchedCount } = await this.members.updateOne(
       { room: name, username: me },
@@ -191,6 +200,23 @@ export class DirectService implements OnModuleInit {
     return new Map(
       [...names].map(([room, name]) => [room, people.get(name) ?? GONE]),
     );
+  }
+
+  /** What to call these chats when `me` sees them. */
+  async chatsCalled(names: string[], me: string) {
+    const rooms = await this.rooms.find({ name: { $in: names } });
+    const people = await this.peopleIn(rooms, me);
+    const titles = new Map(rooms.map((room) => [room.name, titleOf(room)]));
+    return (name: string): ChatName => ({
+      name,
+      title: titles.get(name) ?? '',
+      person: people.get(name) ?? null,
+    });
+  }
+
+  async titleOf(name: string): Promise<string> {
+    const room = await this.rooms.findOne({ name });
+    return room ? titleOf(room) : '';
   }
 
   /** The other person keeps the conversation, with a name nobody can take over. */

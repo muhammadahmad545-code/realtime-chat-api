@@ -22,7 +22,7 @@ import {
 } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
-import { ImagesService } from '../images/images.service';
+import { ImagesService, MAX_DOCUMENT_BYTES } from '../images/images.service';
 import { FileUpload } from '../images/upload';
 import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
@@ -65,7 +65,7 @@ export class ChatController {
   ) {}
 
   @Post('send')
-  @ApiOperation({ summary: 'Send a message; people in the room get it live' })
+  @ApiOperation({ summary: 'Send a message; people in the chat get it live' })
   send(@Me() me: string, @Body() dto: SendMessageDto) {
     return this.chat.send(me, dto);
   }
@@ -107,9 +107,30 @@ export class ChatController {
     return { id: await this.images.uploadSound(data, me) };
   }
 
+  @Post('files')
+  @FileUpload('file', MAX_DOCUMENT_BYTES)
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Upload a document for a message',
+    description:
+      'PDF, Word, Excel, PowerPoint, OpenDocument, text, ZIP and a few more, up to 10 MB. It is deleted after an hour if no message uses it.',
+  })
+  uploadFile(@Me() me: string, @UploadedFile() file?: Express.Multer.File) {
+    const data = needFile(file, 'Choose a document');
+    // Multer reads names as Latin-1, but browsers send UTF-8.
+    const name = Buffer.from(file!.originalname, 'latin1').toString('utf8');
+    return this.images.uploadDocument(data, name, me);
+  }
+
   @Get(':room')
   @ApiOperation({
-    summary: 'Messages in a room, 50 at a time, oldest first',
+    summary: 'Messages in a chat, 50 at a time, oldest first',
     description: 'Without before, after or around you get the newest ones.',
   })
   history(
@@ -186,7 +207,7 @@ export class ChatController {
 
   @Post('messages/:id/report')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Report a message to the admins of the room' })
+  @ApiOperation({ summary: 'Report a message to the admins of the group' })
   report(
     @Me() me: string,
     @Param() { id }: MessageIdDto,

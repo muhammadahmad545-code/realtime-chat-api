@@ -13,7 +13,7 @@ import { inFuture } from '../common/time';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { Member, Room } from '../rooms/rooms.schemas';
+import { Member } from '../rooms/rooms.schemas';
 import { Reminder } from './reminder.schema';
 
 const MAX_REMINDERS = 50;
@@ -26,7 +26,6 @@ export class RemindersService implements OnModuleInit {
     @InjectModel(Reminder.name) private readonly reminders: Model<Reminder>,
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
-    @InjectModel(Room.name) private readonly rooms: Model<Room>,
     private readonly views: MessageViews,
     private readonly direct: DirectService,
     private readonly notifications: NotificationsService,
@@ -45,23 +44,19 @@ export class RemindersService implements OnModuleInit {
     ]);
     const mine = new Set(memberships.map((member) => member.room));
     const open = found.filter(({ room }) => mine.has(room));
-    const [messages, rooms] = await Promise.all([
+    const [messages, chat] = await Promise.all([
       this.messages.find({ _id: { $in: open.map((r) => r.messageId) } }),
-      this.rooms.find({ name: { $in: open.map((r) => r.room) } }),
+      this.direct.chatsCalled(
+        open.map((r) => r.room),
+        username,
+      ),
     ]);
-    const [views, people] = await Promise.all([
-      this.views.present(messages),
-      this.direct.peopleIn(rooms, username),
-    ]);
+    const views = await this.views.present(messages);
     const byId = new Map(views.map((view) => [view._id, view]));
     return open.flatMap(({ messageId, room, at }) => {
       const message = byId.get(messageId.toString());
       if (!message || message.deleted) return [];
-      return {
-        at: at.toISOString(),
-        message,
-        room: { name: room, person: people.get(room) ?? null },
-      };
+      return { at: at.toISOString(), message, room: chat(room) };
     });
   }
 

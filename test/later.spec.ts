@@ -101,9 +101,9 @@ describe('send later, disappearing messages, search, shared, unread, @everyone',
       const told = next(socket, 'later', (event) => event.problem);
       await isDue();
       await tick();
-      expect((await told).problem).toBe('Join the room first');
+      expect((await told).problem).toBe('Join the group first');
       expect((await get('/later', chat.bob)).body).toMatchObject([
-        { problem: 'Join the room first' },
+        { problem: 'Join the group first' },
       ]);
       expect(await history()).toHaveLength(0);
 
@@ -206,7 +206,7 @@ describe('send later, disappearing messages, search, shared, unread, @everyone',
   });
 
   it('searches all your chats and no others', async () => {
-    await as(chat.cat, 'post', '/rooms', { name: 'secret' }).expect(201);
+    await as(chat.cat, 'post', '/rooms', { title: 'secret' }).expect(201);
     await say('The key is with cat', chat.cat, 'secret');
     const room = await direct();
     await say('Where is the KEY?');

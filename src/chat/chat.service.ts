@@ -21,7 +21,14 @@ import {
   NotificationsService,
 } from '../notifications/notifications.service';
 import { mayHandle, MembersService, NO_ROOM } from '../rooms/members.service';
-import { isDirect, Member, Report, Role, Room } from '../rooms/rooms.schemas';
+import {
+  isDirect,
+  Member,
+  Report,
+  Role,
+  Room,
+  titleOf,
+} from '../rooms/rooms.schemas';
 import { SavedService } from '../saved/saved.service';
 import { UsersService } from '../users/users.service';
 import { PushService } from '../push/push.service';
@@ -30,6 +37,7 @@ import { RemindersService } from '../reminders/reminders.service';
 import { inFuture } from '../common/time';
 import {
   ChatEvent,
+  filesIn,
   Message,
   MessageDocument,
   NOBODY,
@@ -38,6 +46,8 @@ import {
 } from './chat.schemas';
 import { HistoryDto, SendMessageDto, Shared } from './dto/chat.dto';
 import { MessageViews, MessageView } from './message-views';
+import { isInPack } from '../stickers/pack';
+import { StickersService } from '../stickers/stickers.service';
 
 const PAGE_SIZE = 50;
 const SEARCH_LIMIT = 40;
@@ -52,9 +62,10 @@ const HOUR_MS = 60 * 60_000;
 const MAX_MESSAGES_PER_DAY = 3000;
 const REMIND_BEFORE_MS = 30 * 60_000;
 const EVERYONE = /(?<![\w@.-])@everyone(?![\w-])/i;
-/** What to look for in each part of the shared things of a room. */
+/** What to look for in each part of the shared things of a chat. */
 const SHARED_FILTER: Record<Shared, object> = {
   pictures: { image: { $exists: true } },
+  files: { file: { $exists: true } },
   recordings: { voice: { $exists: true } },
   links: { content: /https?:\/\/[^\s<>"]/i },
 };
@@ -94,6 +105,7 @@ export class ChatService implements OnModuleInit {
     private readonly notifications: NotificationsService,
     private readonly users: UsersService,
     private readonly images: ImagesService,
+    private readonly stickers: StickersService,
     private readonly saved: SavedService,
     private readonly reminders: RemindersService,
     private readonly eventNews: EventNews,
@@ -127,7 +139,12 @@ export class ChatService implements OnModuleInit {
       );
     }
     await this.storage.needRoomForText();
-    const { message, created } = await this.create(sender, role, dto, from);
+    const { message, created, title } = await this.create(
+      sender,
+      role,
+      dto,
+      from,
+    );
     if (!created) return message;
     this.dayLimit.allow(sender);
 
@@ -136,7 +153,7 @@ export class ChatService implements OnModuleInit {
       name: dto.room,
       lastMessage: message,
     });
-    await this.tellPeople(message);
+    await this.tellPeople(message, title);
     return message;
   }
 
@@ -161,12 +178,12 @@ export class ChatService implements OnModuleInit {
     role: Role,
     dto: SendMessageDto,
     from?: Message,
-  ): Promise<{ message: MessageView; created: boolean }> {
+  ): Promise<{ message: MessageView; created: boolean; title: string }> {
     const content = from ? from.content : tidy(dto.content ?? '');
     if (!from) checkContent(content, dto);
     const event = from ? undefined : eventOf(dto, sender);
     const earlier = await this.findSent(sender, dto.clientId);
-    if (earlier) return { message: earlier, created: false };
+    if (earlier) return { message: earlier, created: false, title: '' };
 
     if (
       dto.replyTo &&
@@ -193,14 +210,26 @@ export class ChatService implements OnModuleInit {
     const mentions = from
       ? undefined
       : await this.mentionsIn(dto.room, content);
-    const { image, voice } = from
+    const sticker = from ? from.sticker : dto.sticker;
+    if (
+      dto.sticker !== undefined &&
+      !isInPack(dto.sticker) &&
+      !(await this.stickers.has(sender, dto.sticker))
+    ) {
+      throw new BadRequestException('You do not have this sticker any more');
+    }
+    const files = from
       ? await this.copyFiles(from, sender)
-      : filesOf(dto);
+      : { ...filesOf(dto), file: await this.documentOf(dto) };
+    const { image, voice, file } = files;
     if (image && !(await this.images.claim(image.id, sender))) {
       throw new BadRequestException('Please add the picture again');
     }
     if (voice && !(await this.images.claim(voice.id, sender, 'audio'))) {
       throw new BadRequestException('Please record the message again');
+    }
+    if (file && !(await this.images.claim(file.id, sender, 'application'))) {
+      throw new BadRequestException('Please add the document again');
     }
 
     let saved: MessageDocument;
@@ -214,8 +243,8 @@ export class ChatService implements OnModuleInit {
         everyone: everyone || undefined,
         expiresAt,
         replyTo: dto.replyTo ? new Types.ObjectId(dto.replyTo) : undefined,
-        image,
-        voice,
+        ...files,
+        sticker,
         poll: dto.pollOptions && {
           options: dto.pollOptions,
           multiple: !!dto.pollMultiple,
@@ -225,10 +254,10 @@ export class ChatService implements OnModuleInit {
       });
     } catch (error) {
       // The copies made for a second try of the same forwarding.
-      if (from) await this.removeFiles({ image, voice });
+      if (from) await this.images.remove(filesIn(files));
       const twin =
         isDuplicateKey(error) && (await this.findSent(sender, dto.clientId));
-      if (twin) return { message: twin, created: false };
+      if (twin) return { message: twin, created: false, title: '' };
       throw error;
     }
 
@@ -247,10 +276,10 @@ export class ChatService implements OnModuleInit {
       await this.direct.updateOnline(dto.room, sender);
     }
     const [message] = await this.views.present([saved]);
-    return { message, created: true };
+    return { message, created: true, title: titleOf(before) };
   }
 
-  private async copyFiles({ image, voice }: Message, owner: string) {
+  private async copyFiles({ image, voice, file }: Message, owner: string) {
     return {
       image: image && {
         id: await this.images.copy(image.id, owner),
@@ -261,15 +290,33 @@ export class ChatService implements OnModuleInit {
         id: await this.images.copy(voice.id, owner),
         seconds: voice.seconds,
       },
+      file: file && {
+        id: await this.images.copy(file.id, owner),
+        name: file.name,
+        size: file.size,
+      },
     };
   }
 
-  private removeFiles({ image, voice }: Pick<Message, 'image' | 'voice'>) {
-    return this.images.remove([image, voice].flatMap((file) => file?.id ?? []));
+  /** What it is called and how big it is, as it was uploaded. */
+  private async documentOf({ fileId }: SendMessageDto) {
+    if (!fileId) return undefined;
+    const { name, size } = await this.images
+      .about(fileId)
+      .catch(() => ({ name: undefined, size: 0 }));
+    if (!name) throw new BadRequestException('Please add the document again');
+    return { id: fileId, name, size };
   }
 
-  /** Notifies the people a message is meant for, unless they turned the room off. */
-  private async tellPeople(message: MessageView) {
+  private async removeFiles(
+    ...messages: Pick<Message, 'image' | 'voice' | 'file' | 'sticker'>[]
+  ) {
+    await this.images.remove(filesIn(...messages));
+    await this.stickers.release(messages.map((message) => message.sticker));
+  }
+
+  /** Notifies the people a message is meant for, unless they turned the chat off. */
+  private async tellPeople(message: MessageView, title: string) {
     const { room, sender, mentions, everyone, replyTo } = message;
     const answered = replyTo && replyTo.sender !== NOBODY ? replyTo.sender : '';
     const wanted = [...new Set([...mentions, answered])].filter(
@@ -290,7 +337,7 @@ export class ChatService implements OnModuleInit {
       .map((member) => member.username)
       .filter((name) => !blocked.has(name));
     this.push.tell(all, {
-      title: isDirect(room) ? message.name : `${message.name} in #${room}`,
+      title: isDirect(room) ? message.name : `${message.name} in ${title}`,
       body: shortText(message),
       tag: `chat:${room}`,
       url: linkTo(room, message._id),
@@ -323,12 +370,13 @@ export class ChatService implements OnModuleInit {
     if (message.sender !== username) {
       throw new ForbiddenException('You can only edit your own messages');
     }
-    if (message.poll || message.event || message.voice || message.forwarded) {
+    const { poll, event, voice, sticker, forwarded } = message;
+    if (poll || event || voice || sticker || forwarded) {
       // People already answered this question, or it is not your own text.
       throw new BadRequestException('This message cannot be edited');
     }
     const content = tidy(text);
-    if (!content && !message.image) {
+    if (!content && !message.image && !message.file) {
       throw new BadRequestException('A message cannot be empty');
     }
     if (content === message.content) return this.showChange(message, 'members');
@@ -361,14 +409,15 @@ export class ChatService implements OnModuleInit {
     if (message.sender !== username) {
       await this.members.needRankOver(message.room, username, message.sender);
     }
-    const files = { image: message.image, voice: message.voice };
-    const { event, content } = message;
+    const { event, content, image, voice, file, sticker } = message;
     const isComing = event && event.startsAt > new Date();
     message.set({
       content: '',
       deletedAt: new Date(),
       image: undefined,
       voice: undefined,
+      file: undefined,
+      sticker: undefined,
       poll: undefined,
       event: undefined,
       forwarded: undefined,
@@ -379,7 +428,7 @@ export class ChatService implements OnModuleInit {
       pinnedAt: undefined,
     });
     await message.save();
-    await this.removeFiles(files);
+    await this.removeFiles({ image, voice, file, sticker });
     // Whoever wanted to come has to know, also when it was cancelled before.
     await this.notifications.forgetMessages(
       [message._id],
@@ -495,7 +544,7 @@ export class ChatService implements OnModuleInit {
       });
       if (pins >= MAX_PINS) {
         throw new BadRequestException(
-          `A room can have ${MAX_PINS} pinned messages. Unpin one first`,
+          `A chat can have ${MAX_PINS} pinned messages. Unpin one first`,
         );
       }
     }
@@ -547,7 +596,10 @@ export class ChatService implements OnModuleInit {
         messageId: message._id,
         text: reason ? `${reason}: “${said}”` : `“${said}”`,
       },
-      { title: `Reported in #${message.room}`, body: said },
+      {
+        title: `Reported in ${await this.direct.titleOf(message.room)}`,
+        body: said,
+      },
     );
     helpers.forEach((name) =>
       this.live.toUser(name, 'reports', { name: message.room }),
@@ -619,7 +671,7 @@ export class ChatService implements OnModuleInit {
     await this.members.need(room, username);
     const found = await searching(
       this.messages
-        .find({ room, content: containsText(text) })
+        .find({ room, ...says(text) })
         .sort({ _id: -1 })
         .limit(SEARCH_LIMIT)
         .maxTimeMS(SEARCH_MS),
@@ -634,23 +686,20 @@ export class ChatService implements OnModuleInit {
       this.messages
         .find({
           room: { $in: mine.map((member) => member.room) },
-          content: containsText(text),
+          ...says(text),
         })
         .sort({ _id: -1 })
         .limit(SEARCH_LIMIT)
         .maxTimeMS(SEARCH_MS),
     );
-    const rooms = await this.rooms.find({
-      name: { $in: found.map((message) => message.room) },
-    });
-    const [messages, people] = await Promise.all([
+    const [messages, chat] = await Promise.all([
       this.views.present(found),
-      this.direct.peopleIn(rooms, username),
+      this.direct.chatsCalled(
+        found.map((message) => message.room),
+        username,
+      ),
     ]);
-    return messages.map((message) => ({
-      message,
-      room: { name: message.room, person: people.get(message.room) ?? null },
-    }));
+    return messages.map((message) => ({ message, room: chat(message.room) }));
   }
 
   /** Pictures, recordings or links that were sent in a room, newest first. */
@@ -742,11 +791,7 @@ export class ChatService implements OnModuleInit {
       // First the message: if this stops halfway, nothing points to a missing file.
       await this.messages.deleteMany({ _id: { $in: ids } });
       await Promise.all([
-        this.images.remove(
-          over.flatMap(({ image, voice }) =>
-            [image, voice].flatMap((file) => file?.id ?? []),
-          ),
-        ),
+        this.removeFiles(...over),
         this.notifications.forgetMessages(ids),
         this.saved.forgetMessages(ids),
         this.reminders.forgetMessages(ids),
@@ -789,6 +834,7 @@ export class ChatService implements OnModuleInit {
     });
     await this.saved.forgetPerson(username);
     await this.reminders.forgetPerson(username);
+    await this.stickers.forgetPerson(username);
   }
 
   // ---- Helpers ----
@@ -846,6 +892,11 @@ export class ChatService implements OnModuleInit {
   }
 }
 
+/** In the text, or in the name of the document. */
+const says = (text: string) => ({
+  $or: [{ content: containsText(text) }, { 'file.name': containsText(text) }],
+});
+
 const called = (names: string[]) => ({
   username: { $in: names },
   notify: { $ne: 'off' as const },
@@ -867,27 +918,40 @@ function eventOf(
   };
 }
 
-/** A message is a text and/or picture, a poll or event with its name, or a recording. */
+/** A text and/or a picture or document, a poll or event with its name, or a recording or sticker. */
 function checkContent(content: string, dto: SendMessageDto) {
   if (dto.eventPlace !== undefined && !dto.eventAt) {
     throw new BadRequestException('Choose a date and a time');
   }
-  if (dto.voiceId) {
-    const more = content || dto.imageId || dto.pollOptions || dto.eventAt;
-    if (!dto.voiceSeconds || more) {
+  const extras = [
+    dto.imageId,
+    dto.fileId,
+    dto.voiceId,
+    dto.sticker,
+    dto.pollOptions,
+    dto.eventAt,
+  ].filter((extra) => extra !== undefined).length;
+  if (dto.sticker !== undefined) {
+    if (content || extras > 1) {
+      throw new BadRequestException('A sticker is sent on its own');
+    }
+  } else if (dto.voiceId) {
+    if (!dto.voiceSeconds || content || extras > 1) {
       throw new BadRequestException('A voice message is sent on its own');
     }
   } else if (dto.eventAt) {
     if (!content) throw new BadRequestException('An event needs a name');
-    if (dto.imageId || dto.pollOptions) {
+    if (extras > 1) {
       throw new BadRequestException('An event is sent on its own');
     }
   } else if (dto.pollOptions) {
     if (!content) throw new BadRequestException('A poll needs a question');
-    if (dto.imageId) {
-      throw new BadRequestException('A poll cannot have a picture');
+    if (extras > 1) {
+      throw new BadRequestException('A poll is sent on its own');
     }
-  } else if (!content && !dto.imageId) {
+  } else if (dto.imageId && dto.fileId) {
+    throw new BadRequestException('Send the picture and the document apart');
+  } else if (!content && !extras) {
     throw new BadRequestException('Write a message or add a picture');
   }
 }
@@ -901,8 +965,11 @@ const filesOf = (dto: SendMessageDto): Pick<Message, 'image' | 'voice'> => ({
     : undefined,
 });
 
-const whatItSays = ({ content, voice }: Message) =>
-  content || (voice ? 'A voice message' : 'A picture');
+const whatItSays = ({ content, voice, file, sticker }: Message) => {
+  if (content) return content;
+  if (voice) return 'A voice message';
+  return file?.name ?? (sticker ? 'A sticker' : 'A picture');
+};
 
 /** Only the people who run a room may call everybody in it. */
 const callsEveryone = (content: string, room: string, role: Role) =>

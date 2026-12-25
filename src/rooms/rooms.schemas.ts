@@ -1,7 +1,12 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-/** The most people any room can have. */
+/**
+ * In the code every chat is a room: a group, public or private, or a conversation between
+ * two people. On the website nobody sees that word.
+ */
+
+/** The most people any group can have. */
 export const MAX_MEMBERS = 500;
 
 export const ROLES = ['member', 'admin', 'owner'] as const;
@@ -16,15 +21,19 @@ export type Notify = (typeof NOTIFY)[number];
 /** Hours after which messages may disappear: never, a day, a week or 30 days. */
 export const KEEP_HOURS = [0, 24, 7 * 24, 30 * 24];
 
-/** Names of conversations between two people. Rooms people make cannot have a dot. */
+/** Names of conversations between two people. The names of groups have no dot. */
 export const DIRECT_PREFIX = 'dm.';
 export const isDirect = (room: string) => room.startsWith(DIRECT_PREFIX);
 
 @Schema({ collection: 'rooms', versionKey: false })
 export class Room {
-  /** Never changes: messages and links point to the room by this name. */
+  /** Made by the server and never changed: messages and links point here by this name. */
   @Prop({ required: true, unique: true })
   name: string;
+
+  /** What people call the group. Two groups may have the same. */
+  @Prop()
+  title?: string;
 
   @Prop({ default: '' })
   description: string;
@@ -32,6 +41,10 @@ export class Room {
   /** One emoji. */
   @Prop({ default: '' })
   icon: string;
+
+  /** Id of the picture, shown instead of the emoji. */
+  @Prop()
+  picture?: string;
 
   @Prop({ default: 'public' })
   visibility: 'public' | 'private';
@@ -71,6 +84,11 @@ export class Room {
 }
 export type RoomDocument = HydratedDocument<Room>;
 export const RoomSchema = SchemaFactory.createForClass(Room);
+
+/** Groups from before they had titles go by their address. */
+export const titleOf = ({ name, title }: Pick<Room, 'name' | 'title'>) =>
+  isDirect(name) ? '' : title || name;
+
 RoomSchema.index({ lastMessageId: -1 });
 RoomSchema.index({ inviteCode: 1 }, { sparse: true });
 RoomSchema.index({ pair: 1 }, { unique: true, sparse: true });
@@ -93,6 +111,17 @@ export class Member {
   /** Stays above the other chats on this person's list. */
   @Prop()
   top?: boolean;
+
+  /** Among the chats they look at most. */
+  @Prop()
+  favourite?: boolean;
+
+  /** Muted until then; after that `notifyAfter` counts again. */
+  @Prop({ type: Date })
+  quietUntil?: Date;
+
+  @Prop({ type: String, enum: NOTIFY })
+  notifyAfter?: Notify;
 
   /** They want to come back to it, although they have read everything. */
   @Prop()
@@ -117,6 +146,7 @@ export type MemberDocument = HydratedDocument<Member>;
 export const MemberSchema = SchemaFactory.createForClass(Member);
 MemberSchema.index({ room: 1, username: 1 }, { unique: true });
 MemberSchema.index({ username: 1 });
+MemberSchema.index({ quietUntil: 1 }, { sparse: true });
 
 /** Someone who may not come back to a room. */
 @Schema({ collection: 'bans', versionKey: false })

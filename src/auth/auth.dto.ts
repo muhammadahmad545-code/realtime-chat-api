@@ -5,7 +5,7 @@ import { IsString, Length, Matches, MaxLength } from 'class-validator';
 const NewPassword = () =>
   Length(8, 72, { message: 'Password must be 8 to 72 characters' });
 
-export class RegisterDto {
+export class NewNameDto {
   @ApiProperty({ example: 'ahmad' })
   @IsString()
   @Matches(/^[A-Za-z0-9_.-]{3,20}$/, {
@@ -13,7 +13,9 @@ export class RegisterDto {
       'Username must be 3 to 20 characters: letters, numbers, dots, dashes or underscores',
   })
   username: string;
+}
 
+export class RegisterDto extends NewNameDto {
   @ApiProperty({ example: 'a long password', minLength: 8, maxLength: 72 })
   @IsString()
   @NewPassword()

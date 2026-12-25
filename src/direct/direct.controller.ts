@@ -24,7 +24,7 @@ export class DirectController {
   @ApiOperation({
     summary: 'The conversation with one person',
     description:
-      'Answers with a name to use wherever a room name is expected, for reading, sending and live events.',
+      'Answers with a name to use wherever the address of a group is expected, for reading, sending and live events.',
   })
   open(@Me() me: string, @Body() { username }: UsernameDto) {
     return this.direct.open(me, username);

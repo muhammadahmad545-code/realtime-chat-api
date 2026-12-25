@@ -5,10 +5,24 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { randomInt } from 'crypto';
 import { Model } from 'mongoose';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { IGNORE_CASE, User, UserDocument } from './user.schema';
 import { ProfileDto } from './users.dto';
+
+/**
+ * Nobody gets these names. In a message, @everyone means everybody in the
+ * group, and with the others someone could pose as the people behind the app.
+ */
+const RESERVED = new Set([
+  ...['everyone', 'all', 'here', 'you', 'me', 'nobody', 'deleted'],
+  ...['admin', 'administrator', 'moderator', 'mod', 'owner', 'root'],
+  ...['support', 'help', 'helpdesk', 'system', 'security', 'staff', 'team'],
+  ...['official', 'realtimechat', 'realtime-chat', 'realtime_chat'],
+]);
+export const isReserved = (username: string) =>
+  RESERVED.has(username.toLowerCase());
 
 /** The user details that other people see. */
 export interface PublicUser {
@@ -58,6 +72,33 @@ export class UsersService implements OnModuleInit {
     }
   }
 
+  /** Whether nobody has this name yet, and if not, some like it that are free. */
+  async isFree(username: string): Promise<{ free: boolean; ideas: string[] }> {
+    const taken = async (names: string[]) => {
+      const found = await this.users
+        .find({ username: { $in: names } })
+        .collation(IGNORE_CASE);
+      return new Set(found.map((user) => user.username.toLowerCase()));
+    };
+    // No "admin_7" either.
+    if (isReserved(username)) return { free: false, ideas: [] };
+    if (!(await taken([username])).has(username.toLowerCase())) {
+      return { free: true, ideas: [] };
+    }
+    const start = username.slice(0, 15).replace(/[._-]+$/, '');
+    const ideas = [10, 100, 1000, 1000].map(
+      (size) =>
+        `${start}${size === 10 ? '_' : ''}${randomInt(size, size * 10)}`,
+    );
+    const used = await taken(ideas);
+    return {
+      free: false,
+      ideas: [...new Set(ideas)]
+        .filter((idea) => !used.has(idea.toLowerCase()))
+        .slice(0, 3),
+    };
+  }
+
   findById(id: string) {
     return this.users.findById(id);
   }
@@ -78,12 +119,20 @@ export class UsersService implements OnModuleInit {
 
   async search(text: string): Promise<PublicUser[]> {
     if (!text) return [];
-    const matches = containsText(text.replace(/^@/, ''));
-    const found = await this.users
-      .find({ $or: [{ username: matches }, { name: matches }] })
-      .sort({ username: 1 })
-      .limit(10);
-    return found.map(toPublicUser);
+    const wanted = text.replace(/^@/, '');
+    const matches = containsText(wanted);
+    const [exact, found] = await Promise.all([
+      this.users.findOne({ username: wanted }).collation(IGNORE_CASE),
+      this.users
+        .find({ $or: [{ username: matches }, { name: matches }] })
+        .sort({ username: 1 })
+        .limit(10),
+    ]);
+    // Someone who typed the whole username finds that person first.
+    const others = found.filter((user) => user.username !== exact?.username);
+    return [...(exact ? [exact] : []), ...others]
+      .slice(0, 10)
+      .map(toPublicUser);
   }
 
   /** Current details of many people at once. People who left the app are missing. */

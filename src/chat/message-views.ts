@@ -22,6 +22,9 @@ export interface Quote {
   hasVoice: boolean;
   hasPoll: boolean;
   hasEvent: boolean;
+  hasSticker: boolean;
+  /** The name of the document. */
+  file: string | null;
   deleted: boolean;
 }
 
@@ -49,12 +52,15 @@ export interface MessageView {
   content: string;
   image: { id: string; width?: number; height?: number } | null;
   voice: { id: string; seconds: number } | null;
+  file: { id: string; name: string; size: number } | null;
+  /** A name from the pack, or the id of an image. */
+  sticker: string | null;
   poll: PollView | null;
   event: EventView | null;
   forwarded: boolean;
   replyTo: Quote | null;
   mentions: string[];
-  /** Everyone in the room was called with @everyone. */
+  /** Everyone in the group was called with @everyone. */
   everyone: boolean;
   /** In the order they were first used. */
   reactions: { emoji: string; users: string[] }[];
@@ -104,6 +110,14 @@ export class MessageViews {
         voice: message.voice
           ? { id: message.voice.id, seconds: message.voice.seconds }
           : null,
+        file: message.file
+          ? {
+              id: message.file.id,
+              name: message.file.name,
+              size: message.file.size,
+            }
+          : null,
+        sticker: message.sticker ?? null,
         poll: message.poll ? count(message.poll) : null,
         event: message.event ? answersTo(message.event) : null,
         forwarded: !!message.forwarded,
@@ -117,6 +131,8 @@ export class MessageViews {
               hasVoice: !!quote.voice,
               hasPoll: !!quote.poll,
               hasEvent: !!quote.event,
+              hasSticker: !!quote.sticker,
+              file: quote.file?.name ?? null,
               deleted: !!quote.deletedAt,
             }
           : null,

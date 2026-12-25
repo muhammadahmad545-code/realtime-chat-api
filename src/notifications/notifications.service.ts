@@ -4,6 +4,7 @@ import { Model, QueryFilter, Types } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
 import { LiveService } from '../live/live.service';
 import { Note, PushService } from '../push/push.service';
+import { Room, titleOf } from '../rooms/rooms.schemas';
 import { PublicUser, UsersService } from '../users/users.service';
 import {
   Notification,
@@ -18,6 +19,8 @@ export interface NotificationView {
   _id: string;
   type: NotificationType;
   room: string;
+  /** What the group is called. Empty for a conversation between two people. */
+  title: string;
   from: Pick<PublicUser, 'username' | 'name' | 'avatar'>;
   messageId: string | null;
   text: string;
@@ -34,6 +37,7 @@ export class NotificationsService implements OnModuleInit {
   constructor(
     @InjectModel(Notification.name)
     private readonly notifications: Model<Notification>,
+    @InjectModel(Room.name) private readonly rooms: Model<Room>,
     private readonly users: UsersService,
     private readonly live: LiveService,
     private readonly push: PushService,
@@ -84,15 +88,18 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  /** False when they already have an open invitation to this room. */
+  /** False when they already have an open invitation to this group. */
   async invite(to: string, room: string, from: string): Promise<boolean> {
     try {
-      const people = await this.users.publicOf([from]);
+      const [people, group] = await Promise.all([
+        this.users.publicOf([from]),
+        this.rooms.findOne({ name: room }),
+      ]);
       await this.add(
         [to],
         { type: 'invite', room, from },
         {
-          title: `${people.get(from)?.name ?? from} invites you to #${room}`,
+          title: `${people.get(from)?.name ?? from} invites you to ${group ? titleOf(group) : 'a group'}`,
           body: 'Open your inbox to answer',
         },
       );
@@ -192,11 +199,16 @@ export class NotificationsService implements OnModuleInit {
   private async present(
     items: NotificationDocument[],
   ): Promise<NotificationView[]> {
-    const people = await this.users.publicOf(items.map((item) => item.from));
+    const [people, rooms] = await Promise.all([
+      this.users.publicOf(items.map((item) => item.from)),
+      this.rooms.find({ name: { $in: items.map((item) => item.room) } }),
+    ]);
+    const titles = new Map(rooms.map((room) => [room.name, titleOf(room)]));
     return items.map((item) => ({
       _id: item.id,
       type: item.type,
       room: item.room,
+      title: titles.get(item.room) ?? '',
       from: {
         username: item.from,
         name: people.get(item.from)?.name ?? item.from,

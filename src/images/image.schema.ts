@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 
 /**
- * Pictures and voice messages live in the database, not on disk: free hosts wipe the disk on every restart.
+ * Pictures, voice messages, stickers and documents live in the database, not on disk: free hosts wipe the disk on every restart.
  * The id is a random UUID, so the addresses cannot be guessed.
  */
 @Schema({ collection: 'images', versionKey: false })
@@ -9,14 +9,19 @@ export class Image {
   @Prop({ type: String, required: true })
   _id: string;
 
-  @Prop({ type: Buffer, required: true })
-  data: Buffer;
+  /** Of a small file. A bigger one is in `image_parts`. */
+  @Prop({ type: Buffer })
+  data?: Buffer;
 
   @Prop({ required: true })
   type: string;
 
   @Prop({ required: true })
   owner: string;
+
+  /** Of a document: what it is called when someone saves it. */
+  @Prop()
+  name?: string;
 
   /** In bytes. */
   @Prop({ default: 0 })

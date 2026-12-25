@@ -14,10 +14,16 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import { Readable } from 'stream';
 import { loadRequestsPerMinute } from '../config';
-import { ImagesService, MAX_IMAGE_BYTES } from './images.service';
+import { PART_BYTES } from './image-part.schema';
+import { ImagesService } from './images.service';
+import { takeSoon } from './slots';
 
-const SLOWEST_DOWNLOAD_MS = 2 * 60_000;
+/** For one piece of a file. Whoever is slower than that is cut off. */
+const SLOWEST_PART_MS = 60_000;
+/** One piece on its way out, one waiting and one being read. */
+const PARTS_IN_MEMORY = 3;
 
 @ApiTags('Images')
 @Controller('images')
@@ -32,7 +38,8 @@ export class ImagesController {
     default: { ttl: 60_000, limit: () => 3 * loadRequestsPerMinute() },
   })
   @ApiOperation({
-    summary: 'A profile picture, or a picture or recording from a message',
+    summary:
+      'A profile picture, or a picture, recording or document from a message',
   })
   @Header('Cache-Control', 'private, max-age=31536000, immutable')
   @Header('Accept-Ranges', 'bytes')
@@ -43,17 +50,26 @@ export class ImagesController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile | undefined> {
-    const { size } = await this.images.about(id);
+    const { size, name, type } = await this.images.about(id);
     // A file never changes, so a browser that has it does not need it again.
     response.set('ETag', `"${id}"`);
     if (request.fresh) {
       response.status(304);
       return;
     }
-    // It is in memory until the last byte has left.
-    const done = this.images.leaving.take(
-      request.ip ?? '',
-      size || MAX_IMAGE_BYTES,
+    // Saved, never shown as a page, whatever its name says it is.
+    if (name) response.attachment(name).type('application/octet-stream');
+    const { small, big } = this.images.room;
+    const done = await takeSoon(
+      [
+        {
+          slots: (size > PART_BYTES ? big : small).out,
+          key: request.ip ?? '',
+          size: Math.min(size, PARTS_IN_MEMORY * PART_BYTES),
+        },
+      ],
+      this.images.patience,
+      () => response.destroyed,
     );
     if (!done) {
       response.set({ 'Cache-Control': 'no-store', 'Retry-After': '5' });
@@ -62,27 +78,36 @@ export class ImagesController {
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
-    const timer = setTimeout(
-      () => response.destroy(),
-      SLOWEST_DOWNLOAD_MS,
-    ).unref();
+    let timer: NodeJS.Timeout | undefined;
+    const hurry = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => response.destroy(), SLOWEST_PART_MS).unref();
+    };
+    hurry();
     response.once('close', () => {
       clearTimeout(timer);
       done();
     });
+    const pieces = async function* (parts: AsyncGenerator<Buffer>) {
+      for await (const part of parts) {
+        hurry();
+        yield part;
+      }
+    };
+    const file = (start: number, end: number) =>
+      new StreamableFile(
+        Readable.from(pieces(this.images.read(id, start, end))),
+        { type, length: end - start + 1 },
+      );
 
-    const { type, data } = await this.images.get(id);
     // Safari only plays sound that can be asked for in parts.
-    const parts = request.range(data.length);
+    const parts = request.range(size);
     if (Array.isArray(parts) && parts.type === 'bytes' && parts.length === 1) {
       const [{ start, end }] = parts;
       response.status(206);
-      response.set('Content-Range', `bytes ${start}-${end}/${data.length}`);
-      return new StreamableFile(data.subarray(start, end + 1), {
-        type,
-        length: end - start + 1,
-      });
+      response.set('Content-Range', `bytes ${start}-${end}/${size}`);
+      return file(start, end);
     }
-    return new StreamableFile(data, { type, length: data.length });
+    return file(0, size - 1);
   }
 }

@@ -109,6 +109,8 @@ export class ChatGateway
       const rooms = memberships.map((member) => member.room);
       const quiet = await this.direct.quietAmong(rooms, username);
       await this.live.follow(socket, rooms, quiet);
+      // From here on nothing is missed, so now is the time to load.
+      socket.emit('ready');
       return true;
     } catch {
       socket.disconnect(true);
@@ -200,7 +202,7 @@ export class ChatGateway
 
   private mustBeOpen(socket: ChatSocket, room: string) {
     if (!socket.data.open.has(room)) {
-      throw new HttpException('Join the room first', HttpStatus.FORBIDDEN);
+      throw new HttpException('Join the group first', HttpStatus.FORBIDDEN);
     }
   }
 

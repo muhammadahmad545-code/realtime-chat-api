@@ -9,11 +9,18 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
+import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
 import { ChatService } from '../chat/chat.service';
 import { SearchMessagesDto, SharedDto } from '../chat/dto/chat.dto';
 import { SearchLimit } from '../common/rate-limiter';
@@ -35,7 +42,7 @@ import {
 } from './rooms.dto';
 import { RoomsService } from './rooms.service';
 
-@ApiTags('Rooms')
+@ApiTags('Groups and chats')
 @ApiBearerAuth()
 @Controller()
 @UseGuards(ThrottlerGuard, AuthGuard)
@@ -51,27 +58,28 @@ export class RoomsController {
 
   @Get('rooms')
   @ApiOperation({
-    summary: 'Your rooms, with the last message and unread count',
+    summary:
+      'Your groups and conversations, with the last message and unread count',
   })
   mine(@Me() me: string) {
     return this.rooms.mine(me);
   }
 
   @Post('rooms')
-  @ApiOperation({ summary: 'Make a room; you become its owner' })
+  @ApiOperation({ summary: 'Make a group; you become its owner' })
   create(@Me() me: string, @Body() dto: CreateRoomDto) {
     return this.rooms.create(me, dto);
   }
 
   @Get('discover')
-  @ApiOperation({ summary: 'Public rooms, by activity or by search text' })
+  @ApiOperation({ summary: 'Public groups, by activity or by search text' })
   discover(@Me() me: string, @Query() { q }: SearchDto) {
     this.searches.check(me);
     return this.rooms.discover(me, q);
   }
 
   @Get('invites/:code')
-  @ApiOperation({ summary: 'The room behind an invitation link' })
+  @ApiOperation({ summary: 'The group behind an invitation link' })
   invitation(@Me() me: string, @Param() { code }: InviteCodeDto) {
     return this.rooms.byInvite(me, code);
   }
@@ -84,16 +92,16 @@ export class RoomsController {
   }
 
   @Get('rooms/:room')
-  @ApiOperation({ summary: 'A room and the people in it' })
+  @ApiOperation({ summary: 'A group and the people in it' })
   details(@Me() me: string, @Param() { room }: RoomDto) {
     return this.rooms.details(me, room);
   }
 
   @Patch('rooms/:room')
   @ApiOperation({
-    summary: 'Change a room',
+    summary: 'Change a group',
     description:
-      'Admins can change the description and icon, the owner everything.',
+      'Admins can change the name, description and icon, the owner everything.',
   })
   change(
     @Me() me: string,
@@ -103,23 +111,42 @@ export class RoomsController {
     return this.rooms.change(me, room, dto);
   }
 
+  @Put('rooms/:room/picture')
+  @PictureUpload()
+  @PictureBody()
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Change the picture of a group (admins)' })
+  setPicture(
+    @Me() me: string,
+    @Param() { room }: RoomDto,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.rooms.setPicture(me, room, needFile(file));
+  }
+
+  @Delete('rooms/:room/picture')
+  @ApiOperation({ summary: 'Take the picture of a group away (admins)' })
+  removePicture(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.rooms.setPicture(me, room, null);
+  }
+
   @Delete('rooms/:room')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Delete a room with all its messages (owner)' })
+  @ApiOperation({ summary: 'Delete a group with all its messages (owner)' })
   remove(@Me() me: string, @Param() { room }: RoomDto) {
     return this.rooms.remove(me, room);
   }
 
   @Post('rooms/:room/join')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Join a public room, or one you are invited to' })
+  @ApiOperation({ summary: 'Join a public group, or one you are invited to' })
   async join(@Me() me: string, @Param() { room }: RoomDto) {
     await this.members.join(room, me);
   }
 
   @Post('rooms/:room/leave')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Leave a room' })
+  @ApiOperation({ summary: 'Leave a group' })
   leave(@Me() me: string, @Param() { room }: RoomDto) {
     return this.members.leave(room, me);
   }
@@ -266,7 +293,9 @@ export class RoomsController {
   }
 
   @Get('rooms/:room/shared')
-  @ApiOperation({ summary: 'Pictures, recordings or links, newest first' })
+  @ApiOperation({
+    summary: 'Pictures, documents, links or recordings, newest first',
+  })
   shared(
     @Me() me: string,
     @Param() { room }: RoomDto,

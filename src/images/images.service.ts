@@ -4,7 +4,9 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -13,35 +15,66 @@ import { Model } from 'mongoose';
 import { RateLimiter } from '../common/rate-limiter';
 import { StorageService } from '../common/storage.service';
 import { User } from '../users/user.schema';
+import { ImagePart, PART_BYTES } from './image-part.schema';
 import { Image } from './image.schema';
+import { documentName } from './document';
 import { detectImageType, detectSoundType } from './image-type';
 import { Slots } from './slots';
 
-export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+const MB = 1024 * 1024;
+export const MAX_IMAGE_BYTES = 3 * MB;
+export const MAX_DOCUMENT_BYTES = 10 * MB;
 /** Free databases are small: one person must not be able to fill it. */
 export const MAX_BYTES_PER_DAY = 40 * 1024 * 1024;
 /** On the first day, so that making many accounts does not help much either. */
-export const MAX_BYTES_FIRST_DAY = 10 * 1024 * 1024;
+export const MAX_BYTES_FIRST_DAY = 20 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
+const CLEAN_EVERY_MS = 60 * 60 * 1000;
+/** Longer than it takes to save the pieces of a file. */
+const SAVED_BY_NOW_MS = 10 * 60 * 1000;
 
 @Injectable()
-export class ImagesService implements OnModuleInit {
+export class ImagesService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ImagesService.name);
+  private cleaning?: NodeJS.Timeout;
   /** As many as messages may be sent. Per person, because people on the same network share one address. */
   private readonly uploads = new RateLimiter(60, 60_000);
-  /** Files on their way in, by person. */
-  readonly arriving = new Slots(20, 3);
-  /** Bytes on their way out, by address. */
-  readonly leaving = new Slots(60 * 1024 * 1024, 24 * 1024 * 1024);
+  /**
+   * Bytes in memory on their way in, by person and by address, and on their way out, by
+   * address. Big files have their own room, so that they never stop the small ones.
+   */
+  readonly room = {
+    small: {
+      person: new Slots(48 * MB, 8 * MB),
+      address: new Slots(Infinity, 16 * MB),
+      out: new Slots(30 * MB, 10 * MB),
+    },
+    big: {
+      person: new Slots(40 * MB, 14 * MB),
+      address: new Slots(Infinity, 14 * MB),
+      out: new Slots(60 * MB, 10 * MB),
+    },
+  };
+  /** How long someone waits for room before we say that there is none. */
+  patience = 15_000;
 
   constructor(
     @InjectModel(Image.name) private readonly images: Model<Image>,
+    @InjectModel(ImagePart.name) private readonly parts: Model<ImagePart>,
     @InjectModel(User.name) private readonly users: Model<User>,
     private readonly storage: StorageService,
   ) {}
 
   async onModuleInit() {
-    await this.images.init();
+    await Promise.all([this.images.init(), this.parts.init()]);
+    this.cleaning = setInterval(() => {
+      this.clean().catch((error) => this.logger.error(error));
+    }, CLEAN_EVERY_MS).unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.cleaning);
   }
 
   /** Throws when someone has sent too many files in a short time. */
@@ -74,13 +107,66 @@ export class ImagesService implements OnModuleInit {
     return this.save(data, type, owner);
   }
 
-  /** A second one for another message, so that deleting one leaves the other. */
-  async copy(id: string, owner: string): Promise<string> {
-    const { data, type } = await this.get(id);
-    return this.save(data, type, owner);
+  /** The same for a document. Browsers save it and never open it as a page. */
+  async uploadDocument(data: Buffer, sentName: string, owner: string) {
+    const name = documentName(sentName, data);
+    const type = 'application/octet-stream';
+    return { id: await this.save(data, type, owner, name), name };
   }
 
-  private async save(data: Buffer, type: string, owner: string) {
+  /** A second one for another message, so that deleting one leaves the other. */
+  async copy(id: string, owner: string): Promise<string> {
+    const { size, type, name, data } = await this.about(id, true);
+    await this.maySave(owner, size);
+    const copy = randomUUID();
+    if (!data) {
+      for (let n = 0; n * PART_BYTES < size; n++) {
+        await this.parts.create({
+          image: copy,
+          n,
+          data: await this.part(id, n),
+        });
+      }
+    }
+    await this.create({ _id: copy, data, size, type, owner, name });
+    return copy;
+  }
+
+  private async save(data: Buffer, type: string, owner: string, name?: string) {
+    const size = data.length;
+    await this.maySave(owner, size);
+    const _id = randomUUID();
+    const small = size <= PART_BYTES;
+    if (!small) {
+      for (let n = 0; n * PART_BYTES < size; n++) {
+        const start = n * PART_BYTES;
+        await this.parts.create({
+          image: _id,
+          n,
+          data: data.subarray(start, start + PART_BYTES),
+        });
+      }
+    }
+    // Last, so that a file that is there is always complete.
+    await this.create({
+      _id,
+      data: small ? data : undefined,
+      size,
+      type,
+      owner,
+      name,
+    });
+    return _id;
+  }
+
+  private create(file: Omit<Image, 'createdAt' | 'expiresAt'>) {
+    return this.images.create({
+      ...file,
+      expiresAt: new Date(Date.now() + UNUSED_IMAGE_LIFETIME_MS),
+    });
+  }
+
+  private async maySave(owner: string, size: number) {
     if (!this.uploads.allow(owner)) throw tooFast();
     const [used, isNew] = await Promise.all([
       this.usedToday(owner),
@@ -90,28 +176,19 @@ export class ImagesService implements OnModuleInit {
       }),
     ]);
     const most = isNew ? MAX_BYTES_FIRST_DAY : MAX_BYTES_PER_DAY;
-    if (used + data.length > most) {
+    if (used + size > most) {
       throw new ForbiddenException(
-        'You have sent a lot of pictures and recordings today. Please try again tomorrow.',
+        'You have sent a lot of files today. Please try again tomorrow.',
       );
     }
-    await this.storage.needRoomForFile(data.length);
-    const image = await this.images.create({
-      _id: randomUUID(),
-      data,
-      type,
-      owner,
-      size: data.length,
-      expiresAt: new Date(Date.now() + UNUSED_IMAGE_LIFETIME_MS),
-    });
-    return image._id;
+    await this.storage.needRoomForFile(size);
   }
 
   /** Keeps an upload for good. False if it is gone, used, someone else's or another kind. */
   async claim(
     id: string,
     owner: string,
-    kind: 'image' | 'audio' = 'image',
+    kind: 'image' | 'audio' | 'application' = 'image',
   ): Promise<boolean> {
     const result = await this.images.updateOne(
       {
@@ -125,21 +202,64 @@ export class ImagesService implements OnModuleInit {
     return result.modifiedCount === 1;
   }
 
-  /** Everything but the file itself. */
-  async about(id: string) {
-    const image = await this.images.findById(id).select('-data');
+  /** What is known about a file, with the file itself only if it is small and asked for. */
+  async about(id: string, withData = false) {
+    const image = await this.images
+      .findById(id)
+      .select(withData ? {} : { data: 0 });
     if (!image) throw new NotFoundException('File not found');
     return image;
   }
 
-  async get(id: string) {
-    const image = await this.images.findById(id);
-    if (!image) throw new NotFoundException('File not found');
-    return image;
+  /** The bytes from `start` up to and including `end`, one piece after the other. */
+  async *read(id: string, start: number, end: number): AsyncGenerator<Buffer> {
+    const { data } = await this.about(id, true);
+    if (data) {
+      yield data.subarray(start, end + 1);
+      return;
+    }
+    for (let n = Math.floor(start / PART_BYTES); n * PART_BYTES <= end; n++) {
+      const part = await this.part(id, n);
+      const from = n * PART_BYTES;
+      yield part.subarray(Math.max(0, start - from), end + 1 - from);
+    }
+  }
+
+  private async part(image: string, n: number) {
+    const part = await this.parts.findOne({ image, n });
+    if (!part) throw new NotFoundException('File not found');
+    return part.data;
   }
 
   async remove(ids: string[]) {
-    if (ids.length) await this.images.deleteMany({ _id: { $in: ids } });
+    if (!ids.length) return;
+    await this.images.deleteMany({ _id: { $in: ids } });
+    await this.parts.deleteMany({ image: { $in: ids } });
+  }
+
+  /** Removes the pieces of files that were never used, which MongoDB deleted by itself. */
+  async clean() {
+    const lost = await this.parts.aggregate<{ image: string }>([
+      {
+        $match: {
+          n: 0,
+          createdAt: { $lt: new Date(Date.now() - SAVED_BY_NOW_MS) },
+        },
+      },
+      { $project: { image: 1 } },
+      {
+        $lookup: {
+          from: this.images.collection.name,
+          localField: 'image',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1 } }],
+          as: 'file',
+        },
+      },
+      { $match: { file: { $size: 0 } } },
+    ]);
+    const image = { $in: lost.map((part) => part.image) };
+    if (lost.length) await this.parts.deleteMany({ image });
   }
 
   private async usedToday(owner: string): Promise<number> {
