@@ -88,16 +88,20 @@ export class ChatGateway
     });
   }
 
-  async handleConnection(socket: ChatSocket) {
+  handleConnection(socket: ChatSocket) {
     socket.data.expiry = setTimeout(
       () => socket.disconnect(true),
       Math.min(socket.data.expiresAt - Date.now(), MAX_TIMEOUT_MS),
     );
+    socket.data.ready = this.prepare(socket);
+  }
+
+  private async prepare(socket: ChatSocket): Promise<boolean> {
     const { username } = socket.data;
     try {
       if (!(await this.live.connect(socket))) {
         socket.disconnect(true);
-        return;
+        return false;
       }
       // Signed out in the moment between the check and now?
       await this.auth.verify(socket.handshake.auth.token);
@@ -105,8 +109,10 @@ export class ChatGateway
       const rooms = memberships.map((member) => member.room);
       const quiet = await this.direct.quietAmong(rooms, username);
       await this.live.follow(socket, rooms, quiet);
+      return true;
     } catch {
       socket.disconnect(true);
+      return false;
     }
   }
 
@@ -204,6 +210,8 @@ export class ChatGateway
     if (!this.eventLimit.allow(socket.data.username)) {
       return no(429, 'Too many requests. Wait a few seconds.');
     }
+    // Before that, they would not be online yet in the room they open.
+    if (!(await socket.data.ready)) return no(401, 'Please sign in again');
     const dto = plainToInstance(
       type,
       typeof body === 'object' && !Array.isArray(body) ? (body ?? {}) : {},

@@ -9,6 +9,8 @@ export interface SocketData {
   /** Rooms open on screen. */
   open: Set<string>;
   expiry?: NodeJS.Timeout;
+  /** False when the connection was refused after all. */
+  ready?: Promise<boolean>;
 }
 export type ChatSocket = Socket<any, any, any, SocketData>;
 

@@ -5,6 +5,7 @@ import { Model } from 'mongoose';
 import { AuthService } from '../src/auth/auth.service';
 import { SignIn } from '../src/auth/session.schema';
 import { Message } from '../src/chat/chat.schemas';
+import { DirectService } from '../src/direct/direct.service';
 import { Image } from '../src/images/image.schema';
 import { MAX_BYTES_FIRST_DAY } from '../src/images/images.service';
 import { Slots } from '../src/images/slots';
@@ -275,6 +276,20 @@ describe('holes that were closed', () => {
     await ask(bob.socket, 'typing', { room: 'general', typing: true });
     await pause(100);
     expect(typing).toEqual([]);
+  });
+
+  it('whoever opens a room on a slow server is online in it', async () => {
+    const direct = chat.t.app.get(DirectService);
+    const quietAmong = direct.quietAmong.bind(direct);
+    const slow = jest
+      .spyOn(direct, 'quietAmong')
+      .mockImplementation(async (...args) => {
+        await pause(300);
+        return quietAmong(...args);
+      });
+    const bob = await enter(chat.bob);
+    slow.mockRestore();
+    expect(bob.joined.online).toEqual(['bob']);
   });
 
   it('a room can be opened without joining it', async () => {
