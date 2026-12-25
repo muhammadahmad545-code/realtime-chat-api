@@ -33,6 +33,10 @@ export class User {
   @Prop()
   avatar?: string;
 
+  /** No notifications on any device until then. */
+  @Prop({ type: Date })
+  pausedUntil?: Date;
+
   createdAt: Date;
 }
 

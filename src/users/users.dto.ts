@@ -10,7 +10,7 @@ export const Trim = () =>
   );
 
 /** One line: no line breaks, no invisible characters that turn text around. */
-const OneLine = () =>
+export const OneLine = () =>
   Transform(({ value }: { value: unknown }) =>
     typeof value === 'string'
       ? tidy(

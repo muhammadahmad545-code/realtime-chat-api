@@ -19,6 +19,7 @@ import { StorageService } from '../common/storage.service';
 import { APP_CONFIG, AppConfig } from '../config';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
+import { PushService } from '../push/push.service';
 import { UserDocument } from '../users/user.schema';
 import { Profile, toProfile, UsersService } from '../users/users.service';
 import {
@@ -66,6 +67,7 @@ export class AuthService implements OnModuleInit {
     private readonly images: ImagesService,
     private readonly storage: StorageService,
     private readonly live: LiveService,
+    private readonly push: PushService,
     private readonly jwt: JwtService,
   ) {}
 
@@ -184,6 +186,10 @@ export class AuthService implements OnModuleInit {
     return { id: sid, user, expiresAt: exp * 1000 };
   }
 
+  async isSignedIn(sessionId: string): Promise<boolean> {
+    return !!(await this.signIns.exists({ _id: sessionId }));
+  }
+
   async sessions(session: Session) {
     const found = await this.signIns
       .find({ userId: session.user.id })
@@ -199,14 +205,18 @@ export class AuthService implements OnModuleInit {
 
   async endSession(userId: string, id: string) {
     const { deletedCount } = await this.signIns.deleteOne({ _id: id, userId });
-    if (deletedCount) this.live.endSession(id);
+    if (!deletedCount) return;
+    this.live.endSession(id);
+    await this.push.forgetSessions([id]);
   }
 
   /** Ends all of someone's sign-ins, apart from one if given. */
   async endSessions(userId: string, except?: string) {
     const ended = await this.signIns.find({ userId, _id: { $ne: except } });
-    await this.signIns.deleteMany({ _id: { $in: ended.map((s) => s._id) } });
-    ended.forEach((signIn) => this.live.endSession(signIn._id));
+    const ids = ended.map((signIn) => signIn._id);
+    await this.signIns.deleteMany({ _id: { $in: ids } });
+    ids.forEach((id) => this.live.endSession(id));
+    await this.push.forgetSessions(ids);
   }
 
   async changeAvatar(user: UserDocument, data: Buffer): Promise<string> {

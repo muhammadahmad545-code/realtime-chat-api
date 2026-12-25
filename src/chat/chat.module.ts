@@ -34,6 +34,13 @@ import { RoomsService } from '../rooms/rooms.service';
 import { Saved, SavedSchema } from '../saved/saved.schema';
 import { SavedController } from '../saved/saved.controller';
 import { SavedService } from '../saved/saved.service';
+import { EventsController } from '../events/events.controller';
+import { EventNews } from '../events/event-news';
+import { EventsService } from '../events/events.service';
+import { PushController } from '../push/push.controller';
+import { Reminder, ReminderSchema } from '../reminders/reminder.schema';
+import { RemindersController } from '../reminders/reminders.controller';
+import { RemindersService } from '../reminders/reminders.service';
 import { UsersModule } from '../users/users.module';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
@@ -54,6 +61,7 @@ import { MessageViews } from './message-views';
       { name: Notification.name, schema: NotificationSchema },
       { name: Saved.name, schema: SavedSchema },
       { name: Later.name, schema: LaterSchema },
+      { name: Reminder.name, schema: ReminderSchema },
     ]),
     AuthModule,
     ImagesModule,
@@ -67,6 +75,9 @@ import { MessageViews } from './message-views';
     DirectController,
     SavedController,
     LaterController,
+    RemindersController,
+    EventsController,
+    PushController,
   ],
   providers: [
     MessageViews,
@@ -77,6 +88,9 @@ import { MessageViews } from './message-views';
     NotificationsService,
     SavedService,
     LaterService,
+    RemindersService,
+    EventNews,
+    EventsService,
     ClockService,
     ChatGateway,
   ],

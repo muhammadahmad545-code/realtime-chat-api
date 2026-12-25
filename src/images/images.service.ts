@@ -27,8 +27,8 @@ const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
 
 @Injectable()
 export class ImagesService implements OnModuleInit {
-  /** Per person, because people on the same network share one address. */
-  private readonly uploads = new RateLimiter(20, 60_000);
+  /** As many as messages may be sent. Per person, because people on the same network share one address. */
+  private readonly uploads = new RateLimiter(60, 60_000);
   /** Files on their way in, by person. */
   readonly arriving = new Slots(20, 3);
   /** Bytes on their way out, by address. */

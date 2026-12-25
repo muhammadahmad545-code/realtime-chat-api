@@ -2,7 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { PublicUser, UsersService } from '../users/users.service';
-import { Message, MessageDocument, NOBODY, Poll } from './chat.schemas';
+import {
+  Answer,
+  ChatEvent,
+  Message,
+  MessageDocument,
+  NOBODY,
+  Poll,
+} from './chat.schemas';
 
 const QUOTE_LENGTH = 140;
 
@@ -14,6 +21,7 @@ export interface Quote {
   hasImage: boolean;
   hasVoice: boolean;
   hasPoll: boolean;
+  hasEvent: boolean;
   deleted: boolean;
 }
 
@@ -21,6 +29,14 @@ export interface PollView {
   options: { text: string; users: string[] }[];
   multiple: boolean;
   closed: boolean;
+}
+
+export interface EventView {
+  startsAt: string;
+  place: string;
+  /** Who gave which answer, in the order they answered. */
+  answers: Record<Answer, string[]>;
+  cancelled: boolean;
 }
 
 export interface MessageView {
@@ -34,6 +50,7 @@ export interface MessageView {
   image: { id: string; width?: number; height?: number } | null;
   voice: { id: string; seconds: number } | null;
   poll: PollView | null;
+  event: EventView | null;
   forwarded: boolean;
   replyTo: Quote | null;
   mentions: string[];
@@ -88,6 +105,7 @@ export class MessageViews {
           ? { id: message.voice.id, seconds: message.voice.seconds }
           : null,
         poll: message.poll ? count(message.poll) : null,
+        event: message.event ? answersTo(message.event) : null,
         forwarded: !!message.forwarded,
         replyTo: quote
           ? {
@@ -98,6 +116,7 @@ export class MessageViews {
               hasImage: !!quote.image,
               hasVoice: !!quote.voice,
               hasPoll: !!quote.poll,
+              hasEvent: !!quote.event,
               deleted: !!quote.deletedAt,
             }
           : null,
@@ -130,6 +149,19 @@ const count = ({ options, votes, multiple, closedAt }: Poll): PollView => ({
   multiple,
   closed: !!closedAt,
 });
+
+function answersTo(event: ChatEvent): EventView {
+  const who = (wanted: Answer) =>
+    event.answers
+      .filter(({ answer }) => answer === wanted)
+      .map(({ username }) => username);
+  return {
+    startsAt: event.startsAt.toISOString(),
+    place: event.place,
+    answers: { going: who('going'), maybe: who('maybe'), no: who('no') },
+    cancelled: !!event.cancelledAt,
+  };
+}
 
 function group({ reactions }: Message) {
   const byEmoji = new Map<string, string[]>();

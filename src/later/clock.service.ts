@@ -5,6 +5,8 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ChatService } from '../chat/chat.service';
+import { EventsService } from '../events/events.service';
+import { RemindersService } from '../reminders/reminders.service';
 import { LaterService } from './later.service';
 
 const EVERY_MS = 3000;
@@ -24,6 +26,8 @@ export class ClockService
   constructor(
     private readonly later: LaterService,
     private readonly chat: ChatService,
+    private readonly reminders: RemindersService,
+    private readonly events: EventsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -45,6 +49,8 @@ export class ClockService
     for (const job of [
       () => this.later.sendDue(),
       () => this.chat.removeExpired(),
+      () => this.reminders.remindDue(),
+      () => this.events.remindDue(),
     ]) {
       try {
         await job();

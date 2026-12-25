@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -12,6 +11,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
 import { Model, Types } from 'mongoose';
 import { ChatService } from '../chat/chat.service';
+import { inFuture } from '../common/time';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { MembersService } from '../rooms/members.service';
@@ -20,7 +20,6 @@ import { Later, LaterDocument } from './later.schema';
 import { ChangeLaterDto, SendLaterDto } from './later.dto';
 
 const MAX_WAITING = 50;
-const MAX_DAYS_AHEAD = 365;
 const AT_ONCE = 100;
 const WAIT_MS = 5000;
 
@@ -201,13 +200,3 @@ export class LaterService implements OnModuleInit {
 
 const GONE = 'This message was already sent or deleted';
 const tooMany: number = HttpStatus.TOO_MANY_REQUESTS;
-
-function inFuture(text: string): Date {
-  const time = new Date(text);
-  const wait = time.getTime() - Date.now();
-  if (!(wait > 0)) throw new BadRequestException('Choose a time in the future');
-  if (wait > MAX_DAYS_AHEAD * 24 * 60 * 60_000) {
-    throw new BadRequestException('Choose a time within the next year');
-  }
-  return time;
-}

@@ -8,6 +8,8 @@ export interface SocketData {
   expiresAt: number;
   /** Rooms open on screen. */
   open: Set<string>;
+  /** The page is hidden, such as on a locked phone, and shows nothing itself. */
+  away?: boolean;
   expiry?: NodeJS.Timeout;
   /** False when the connection was refused after all. */
   ready?: Promise<boolean>;
@@ -158,6 +160,16 @@ export class LiveService {
       },
       Math.max(wait, 50),
     ).unref();
+  }
+
+  /** Is there a page with this sign-in that shows notifications by itself? */
+  isOpen(sessionId: string): boolean {
+    const { adapter, sockets } = this.server.sockets;
+    const ids = adapter.rooms.get(session(sessionId)) ?? [];
+    return [...ids].some((id) => {
+      const socket = sockets.get(id) as ChatSocket | undefined;
+      return !!socket && !socket.data.away;
+    });
   }
 
   endSession(id: string) {

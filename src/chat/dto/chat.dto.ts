@@ -7,6 +7,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsISO8601,
   IsMongoId,
   IsString,
   IsUUID,
@@ -20,7 +21,7 @@ import { CanBeMissing } from '../../common/missing';
 import { IsEmoji } from '../../common/emoji';
 import { tidy } from '../../common/text';
 import { RoomDto } from '../../rooms/rooms.dto';
-import { Trim } from '../../users/users.dto';
+import { OneLine, Trim } from '../../users/users.dto';
 
 /** Five minutes. */
 export const MAX_VOICE_SECONDS = 300;
@@ -103,6 +104,22 @@ export class SendMessageDto extends RoomDto {
   @CanBeMissing()
   @IsBoolean()
   pollMultiple?: boolean;
+
+  @ApiProperty({
+    required: false,
+    example: '2030-01-31T18:00:00.000Z',
+    description: 'Makes this an event that starts then; `content` is its name',
+  })
+  @CanBeMissing()
+  @IsISO8601({ strict: true }, { message: 'Choose a date and a time' })
+  eventAt?: string;
+
+  @ApiProperty({ required: false, maxLength: 120 })
+  @CanBeMissing()
+  @OneLine()
+  @IsString()
+  @MaxLength(120, { message: 'The place can be up to 120 characters' })
+  eventPlace?: string;
 
   @ApiProperty({
     required: false,
@@ -206,7 +223,7 @@ export class TypingDto extends RoomDto {
   typing: boolean;
 }
 
-export class BrowseDto {
+export class SwitchDto {
   @IsBoolean()
   on: boolean;
 }

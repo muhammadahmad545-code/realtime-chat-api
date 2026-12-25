@@ -17,6 +17,7 @@ import { RateLimiter } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
 import { LaterService } from '../later/later.service';
+import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SavedService } from '../saved/saved.service';
@@ -113,6 +114,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     private readonly images: ImagesService,
     private readonly saved: SavedService,
     private readonly later: LaterService,
+    private readonly reminders: RemindersService,
     private readonly live: LiveService,
   ) {}
 
@@ -440,6 +442,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       this.notifications.forgetRoom(name),
       this.saved.forgetRoom(name),
       this.later.forgetRoom(name),
+      this.reminders.forgetRoom(name),
     ]);
     // Someone who was joining in that very moment.
     await this.memberships.deleteMany({ room: name });

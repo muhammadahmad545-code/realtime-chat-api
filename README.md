@@ -27,12 +27,14 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 - **Direct messages**: a conversation between two people, without a room. It can be hidden, and people can be blocked.
 - **Messages**: text, pictures and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
 - **Polls**: one or several answers, votes can be changed, and whoever made a poll or an admin can end it.
+- **Events**: something to meet for, with a time and a place. People say if they come and are reminded half an hour before.
+- **Reminders**: be told about a message again at the time you choose.
 - **Send later**: a message goes out at the time you choose, also when you are offline then.
 - **Disappearing messages**: a room or conversation can delete new messages for everyone after a day, a week or 30 days.
 - **Find things**: search all your chats at once, or list the pictures, recordings and links of one.
 - **For yourself**: save messages to a private list, keep chats at the top, and mark them as unread.
 - **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
-- **Notifications**: mentions (also of `@everyone`), answers, invitations and reports, with a setting per room.
+- **Notifications**: mentions (also of `@everyone`), answers, invitations and reports, with a setting per room. They also reach a closed website through Web Push, and can be paused.
 - **Moderation**: mute, remove or ban people, delete messages, handle reports.
 
 ## Who may do what
@@ -42,7 +44,7 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 | Read, write, react, vote, report | yes | yes | yes |
 | Invite people | public rooms | yes | yes |
 | Description, emoji, pins, invitation link, reports, `@everyone`, disappearing messages | | yes | yes |
-| Mute, remove, ban, delete messages, end polls | | members | everyone |
+| Mute, remove, ban, delete messages, end polls, cancel events | | members | everyone |
 | Roles, private or public, size, hand over, delete | | | yes |
 
 In a direct conversation both people are members: each can pin messages, change their own, choose whether new ones disappear, and block the other. A blocked person cannot send direct messages or invitations, pin, or be seen typing, and neither of the two sees whether the other is online.
@@ -68,6 +70,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 | A message for later gets its `clientId` when it is written, and passes all the checks of a normal message when it is sent | It is never sent twice, even after a crash, and never to a room you have left |
 | A room is closed first, then emptied, then deleted | If the server stops halfway it finishes after the restart, and nobody can take over the name with old messages in it |
 | Who is online shows in a direct conversation from the first message on | Nobody can watch someone who does not know about the conversation |
+| Push notifications go through the browser makers' own free services, encrypted for one browser. The keys for it are made by the server on its first start | No account anywhere and no setting to forget |
+| A push is only sent for a sign-in without a page on screen. A hidden page says so itself | Nobody is told twice, and a locked phone does not miss anything while its connection is still ending |
 | Times are kept in the database and checked every three seconds | Nothing is forgotten when the server restarts |
 | Recordings can be fetched in parts (HTTP ranges) | Safari does not play sound without it |
 | Room updates only go to that room's members | Less traffic, and private rooms stay private |
@@ -86,13 +90,14 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - A mute stays when someone leaves and comes back. When an admin is removed, the invitations and the link they know stop working.
 - Only a bad token ends a sign-in. A database that is away for a moment does not sign anybody out.
 - Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
+- Push addresses must belong to a known browser maker, so the server cannot be used to call other addresses. They are removed when the sign-in ends.
 - Deleting a message really removes its text, picture or recording. The one exception is a message that was reported: the report keeps the text until it is closed, for at most 90 days. Deleting an account takes the name off all its messages.
 - Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad".
 
 ### Limits to know about
 
 - Who is online and the rate limits are kept in memory, so run one copy of the server. Running several needs a shared store such as the Redis adapter for Socket.IO.
-- Messages for later and disappearing messages need a running server. If a free host puts it to sleep, they are sent or deleted as soon as it wakes up.
+- Messages for later, reminders and disappearing messages need a running server. If a free host puts it to sleep, they are handled as soon as it wakes up.
 - Disappearing messages are gone from the database, but nobody can take back a screenshot or a forwarded copy.
 - Room names are unique, so someone who tries to make a room called `secret` learns that the name is taken, also when that room is private. They cannot see anything else about it.
 - Links to pictures and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
@@ -117,6 +122,9 @@ Send the token as `Authorization: Bearer <token>`. Try every endpoint in the doc
 | Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
 | Messages | `POST /chat/send`, `/chat/images`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `shared?kind=&before=`, `reports` · `GET /search?q=` |
 | Messages for later | `GET, POST /later` · `PATCH, DELETE /later/:id` · `POST /later/:id/send` |
+| Events | Made with `eventAt` and `eventPlace` in `POST /chat/send` · `GET /events`, `/rooms/:room/events` · `PUT /events/:id/answer` · `POST /events/:id/cancel` |
+| Reminders | `GET /reminders` · `PUT, DELETE /reminders/:id` |
+| Push notifications | `GET, PUT, DELETE /push` · `PUT /push/pause` |
 | Saved messages | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id` |
 | Other | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health` |
 
@@ -131,20 +139,21 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 |---|---|---|
 | `join` | `room`, `join?` | Opens a room, and joins it if it is public, unless `join` is `false`. Answers with `online` and `readers` (each person's last read message) |
 | `leave` | `room` | Closes it on this device; you stay a member |
-| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `voiceId?` or `pollOptions?` | Answers with the saved `message` |
+| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `voiceId?`, `pollOptions?` or `eventAt?` | Answers with the saved `message` |
 | `typing` | `room`, `typing` | |
 | `seen` | `room`, `messageId` | You have read up to this message |
 | `browse` | `on` | Start or stop hearing about changes to the public rooms |
+| `away` | `on` | The page is hidden, so notifications go to the browser instead |
 
 | You receive | When | Who gets it |
 |---|---|---|
 | `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
-| `message:update` | A message was edited, deleted, pinned, or got a reaction or a vote | People who have it open; edits and deletions go to all members |
+| `message:update` | A message was edited, deleted, pinned, or got a reaction, a vote or an answer | People who have it open; edits and deletions go to all members |
 | `messages:gone` | Messages disappeared by themselves | All members |
 | `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
 | `profile` | Someone changed their name, picture or status | People who share a room with them |
 | `discover` | Public rooms were added, changed or removed | People who sent `browse` |
-| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `later` | Something changed for you | You, on all your devices |
+| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `later`, `reminders`, `pause` | Something changed for you | You, on all your devices |
 
 ## Settings
 
@@ -169,7 +178,7 @@ Build with `npm ci && npm run build`, start with `npm start`, and let the host c
 npm test
 ```
 
-The tests start the whole app and talk to it over real HTTP and socket connections with a real in-memory MongoDB. Nothing is mocked. GitHub Actions runs them on every push, with the type check, linter, build and a package security audit.
+The tests start the whole app and talk to it over real HTTP and socket connections with a real in-memory MongoDB. The only thing replaced is the last step of a push notification, the request to the browser maker. GitHub Actions runs them on every push, with the type check, linter, build and a package security audit.
 
 ## License
 

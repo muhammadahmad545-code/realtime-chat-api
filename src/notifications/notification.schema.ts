@@ -1,7 +1,13 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-export type NotificationType = 'mention' | 'reply' | 'invite' | 'report';
+export type NotificationType =
+  | 'mention'
+  | 'reply'
+  | 'invite'
+  | 'report'
+  | 'reminder'
+  | 'event';
 const KEPT_FOR_SECONDS = 30 * 24 * 60 * 60;
 
 /** Something to tell one person. An unanswered invitation also lets them into the room. */

@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
 import { LiveService } from '../live/live.service';
+import { Note, PushService } from '../push/push.service';
 import { PublicUser, UsersService } from '../users/users.service';
 import {
   Notification,
@@ -35,6 +36,7 @@ export class NotificationsService implements OnModuleInit {
     private readonly notifications: Model<Notification>,
     private readonly users: UsersService,
     private readonly live: LiveService,
+    private readonly push: PushService,
   ) {}
 
   async onModuleInit() {
@@ -52,7 +54,12 @@ export class NotificationsService implements OnModuleInit {
     return { items: await this.present(found), unread };
   }
 
-  async add(people: string[], details: New) {
+  /** With `push`, people hear about it while the website is closed too. */
+  async add(
+    people: string[],
+    details: New,
+    push?: Pick<Note, 'title' | 'body'>,
+  ) {
     if (!people.length) return;
     const text = (details.text ?? '').slice(0, TEXT_LENGTH);
     const saved = await this.notifications.insertMany(
@@ -62,12 +69,33 @@ export class NotificationsService implements OnModuleInit {
     views.forEach((view, i) =>
       this.live.toUser(people[i], 'notification', view),
     );
+    if (push) {
+      const { type, room, messageId } = details;
+      this.push.tell(
+        people,
+        {
+          ...push,
+          tag: `${type}:${room}:${messageId?.toString() ?? ''}`,
+          url: messageId ? linkTo(room, messageId.toString()) : '/inbox',
+        },
+        // They chose this moment themselves.
+        type === 'reminder',
+      );
+    }
   }
 
   /** False when they already have an open invitation to this room. */
   async invite(to: string, room: string, from: string): Promise<boolean> {
     try {
-      await this.add([to], { type: 'invite', room, from });
+      const people = await this.users.publicOf([from]);
+      await this.add(
+        [to],
+        { type: 'invite', room, from },
+        {
+          title: `${people.get(from)?.name ?? from} invites you to #${room}`,
+          body: 'Open your inbox to answer',
+        },
+      );
       return true;
     } catch (error) {
       if (isDuplicateKey(error)) return false;
@@ -112,8 +140,11 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /** The text must not stay readable after a message is gone. */
-  async forgetMessages(ids: Types.ObjectId[]) {
-    await this.forget({ messageId: { $in: ids }, type: { $ne: 'report' } });
+  async forgetMessages(ids: Types.ObjectId[], keepEventNews = false) {
+    const keep: NotificationType[] = keepEventNews
+      ? ['report', 'event']
+      : ['report'];
+    await this.forget({ messageId: { $in: ids }, type: { $nin: keep } });
   }
 
   async forgetRoom(room: string, username?: string) {
@@ -138,7 +169,10 @@ export class NotificationsService implements OnModuleInit {
     if (called) {
       await this.forget({ messageId, type: 'mention', to: { $nin: called } });
     }
-    const filter = { messageId, type: { $in: ['mention', 'reply'] as const } };
+    const filter = {
+      messageId,
+      type: { $in: ['mention', 'reply', 'reminder'] as const },
+    };
     const people = await this.notifications.distinct('to', filter);
     if (!people.length) return;
     await this.notifications.updateMany(filter, {
@@ -175,3 +209,7 @@ export class NotificationsService implements OnModuleInit {
     }));
   }
 }
+
+/** The page of the website that shows a message. */
+export const linkTo = (room: string, messageId: string) =>
+  `/chat/${encodeURIComponent(room)}?message=${messageId}`;

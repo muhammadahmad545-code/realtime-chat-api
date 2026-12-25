@@ -14,6 +14,7 @@ import { Model } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
+import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PublicUser, UsersService } from '../users/users.service';
@@ -69,6 +70,7 @@ export class MembersService implements OnModuleInit {
     private readonly users: UsersService,
     private readonly direct: DirectService,
     private readonly notifications: NotificationsService,
+    private readonly reminders: RemindersService,
     private readonly live: LiveService,
   ) {}
 
@@ -415,6 +417,7 @@ export class MembersService implements OnModuleInit {
     }
     await this.rooms.updateOne({ name: room }, { $inc: { memberCount: -1 } });
     await this.notifications.forgetRoom(room, username);
+    await this.reminders.forgetRoom(room, username);
     this.live.toViewers(room, 'member:left', { room, username });
     await this.live.drop(username, room, reason);
     this.live.publicRoomsChanged();

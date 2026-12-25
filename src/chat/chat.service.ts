@@ -16,12 +16,26 @@ import { tidy } from '../common/text';
 import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import {
+  linkTo,
+  NotificationsService,
+} from '../notifications/notifications.service';
 import { mayHandle, MembersService, NO_ROOM } from '../rooms/members.service';
 import { isDirect, Member, Report, Role, Room } from '../rooms/rooms.schemas';
 import { SavedService } from '../saved/saved.service';
 import { UsersService } from '../users/users.service';
-import { Message, MessageDocument, NOBODY, Vote } from './chat.schemas';
+import { PushService } from '../push/push.service';
+import { CANCELLED, EventNews } from '../events/event-news';
+import { RemindersService } from '../reminders/reminders.service';
+import { inFuture } from '../common/time';
+import {
+  ChatEvent,
+  Message,
+  MessageDocument,
+  NOBODY,
+  shortText,
+  Vote,
+} from './chat.schemas';
 import { HistoryDto, SendMessageDto, Shared } from './dto/chat.dto';
 import { MessageViews, MessageView } from './message-views';
 
@@ -36,6 +50,7 @@ const SHARED_PAGE = 30;
 const EXPIRED_AT_ONCE = 200;
 const HOUR_MS = 60 * 60_000;
 const MAX_MESSAGES_PER_DAY = 3000;
+const REMIND_BEFORE_MS = 30 * 60_000;
 const EVERYONE = /(?<![\w@.-])@everyone(?![\w-])/i;
 /** What to look for in each part of the shared things of a room. */
 const SHARED_FILTER: Record<Shared, object> = {
@@ -80,6 +95,9 @@ export class ChatService implements OnModuleInit {
     private readonly users: UsersService,
     private readonly images: ImagesService,
     private readonly saved: SavedService,
+    private readonly reminders: RemindersService,
+    private readonly eventNews: EventNews,
+    private readonly push: PushService,
     private readonly storage: StorageService,
     private readonly live: LiveService,
   ) {}
@@ -130,8 +148,10 @@ export class ChatService implements OnModuleInit {
     clientId?: string,
   ): Promise<MessageView> {
     const message = await this.find(username, id);
-    if (message.poll) {
-      throw new BadRequestException('A poll cannot be forwarded');
+    if (message.poll || message.event) {
+      throw new BadRequestException(
+        `${message.poll ? 'A poll' : 'An event'} cannot be forwarded`,
+      );
     }
     return this.send(username, { room, clientId }, message);
   }
@@ -144,6 +164,7 @@ export class ChatService implements OnModuleInit {
   ): Promise<{ message: MessageView; created: boolean }> {
     const content = from ? from.content : tidy(dto.content ?? '');
     if (!from) checkContent(content, dto);
+    const event = from ? undefined : eventOf(dto, sender);
     const earlier = await this.findSent(sender, dto.clientId);
     if (earlier) return { message: earlier, created: false };
 
@@ -162,8 +183,11 @@ export class ChatService implements OnModuleInit {
       throw tooFast('You called everyone very often. Wait a few minutes.');
     }
     const room = await this.rooms.findOne({ name: dto.room });
+    // An event stays until it is over.
     const expiresAt = room?.keepHours
-      ? new Date(Date.now() + room.keepHours * HOUR_MS)
+      ? new Date(
+          (event?.startsAt.getTime() ?? Date.now()) + room.keepHours * HOUR_MS,
+        )
       : undefined;
     // Names in a forwarded text were meant for the people of another chat.
     const mentions = from
@@ -196,6 +220,7 @@ export class ChatService implements OnModuleInit {
           options: dto.pollOptions,
           multiple: !!dto.pollMultiple,
         },
+        event,
         forwarded: from ? true : undefined,
       });
     } catch (error) {
@@ -246,25 +271,33 @@ export class ChatService implements OnModuleInit {
   /** Notifies the people a message is meant for, unless they turned the room off. */
   private async tellPeople(message: MessageView) {
     const { room, sender, mentions, everyone, replyTo } = message;
-    // Every message there is for the other person already.
-    if (isDirect(room)) return;
     const answered = replyTo && replyTo.sender !== NOBODY ? replyTo.sender : '';
     const wanted = [...new Set([...mentions, answered])].filter(
       (name) => name && name !== sender,
     );
-    if (!wanted.length && !everyone) return;
     const listening = await this.memberships.find({
       room,
-      username: everyone ? { $ne: sender } : { $in: wanted },
-      notify: { $ne: 'off' },
+      username: { $ne: sender },
+      ...(everyone
+        ? { notify: { $ne: 'off' } }
+        : { $or: [{ notify: 'all' }, called(wanted)] }),
     });
     const blocked = await this.direct.whoBlocked(
       sender,
       listening.map((member) => member.username),
     );
-    const names = listening
+    const all = listening
       .map((member) => member.username)
       .filter((name) => !blocked.has(name));
+    this.push.tell(all, {
+      title: isDirect(room) ? message.name : `${message.name} in #${room}`,
+      body: shortText(message),
+      tag: `chat:${room}`,
+      url: linkTo(room, message._id),
+    });
+    // Every message there is for the other person already.
+    if (isDirect(room)) return;
+    const names = everyone ? all : all.filter((name) => wanted.includes(name));
     const isCalled = (name: string) => everyone || mentions.includes(name);
     const details = {
       room,
@@ -290,8 +323,8 @@ export class ChatService implements OnModuleInit {
     if (message.sender !== username) {
       throw new ForbiddenException('You can only edit your own messages');
     }
-    if (message.poll || message.voice || message.forwarded) {
-      // People already voted on this question, or it is not your own text.
+    if (message.poll || message.event || message.voice || message.forwarded) {
+      // People already answered this question, or it is not your own text.
       throw new BadRequestException('This message cannot be edited');
     }
     const content = tidy(text);
@@ -329,12 +362,15 @@ export class ChatService implements OnModuleInit {
       await this.members.needRankOver(message.room, username, message.sender);
     }
     const files = { image: message.image, voice: message.voice };
+    const { event, content } = message;
+    const isComing = event && event.startsAt > new Date();
     message.set({
       content: '',
       deletedAt: new Date(),
       image: undefined,
       voice: undefined,
       poll: undefined,
+      event: undefined,
       forwarded: undefined,
       reactions: undefined,
       mentions: undefined,
@@ -344,8 +380,21 @@ export class ChatService implements OnModuleInit {
     });
     await message.save();
     await this.removeFiles(files);
-    await this.notifications.forgetMessages([message._id]);
+    // Whoever wanted to come has to know, also when it was cancelled before.
+    await this.notifications.forgetMessages(
+      [message._id],
+      !!isComing && !!event.cancelledAt,
+    );
+    if (isComing && !event.cancelledAt) {
+      const { _id, room, sender } = message;
+      await this.eventNews.tell(
+        { _id, room, sender, content, event },
+        username,
+        CANCELLED,
+      );
+    }
     await this.saved.forgetMessages([message._id]);
+    await this.reminders.forgetMessages([message._id]);
     return this.showChange(message, 'members');
   }
 
@@ -498,6 +547,7 @@ export class ChatService implements OnModuleInit {
         messageId: message._id,
         text: reason ? `${reason}: “${said}”` : `“${said}”`,
       },
+      { title: `Reported in #${message.room}`, body: said },
     );
     helpers.forEach((name) =>
       this.live.toUser(name, 'reports', { name: message.room }),
@@ -699,6 +749,7 @@ export class ChatService implements OnModuleInit {
         ),
         this.notifications.forgetMessages(ids),
         this.saved.forgetMessages(ids),
+        this.reminders.forgetMessages(ids),
       ]);
       const byRoom = new Map<string, string[]>();
       for (const { room, id } of over) {
@@ -729,16 +780,21 @@ export class ChatService implements OnModuleInit {
       { 'poll.votes.username': username },
       { $pull: { 'poll.votes': { username } } },
     );
+    await this.messages.updateMany(
+      { 'event.answers.username': username },
+      { $pull: { 'event.answers': { username } } },
+    );
     await this.reports.deleteMany({
       $or: [{ from: username }, { author: username }],
     });
     await this.saved.forgetPerson(username);
+    await this.reminders.forgetPerson(username);
   }
 
   // ---- Helpers ----
 
   /** A message in a room this person is in. The same answer for every other case. */
-  private async find(username: string, id: string): Promise<MessageDocument> {
+  async find(username: string, id: string): Promise<MessageDocument> {
     if (!this.changeLimit.allow(username)) {
       throw tooFast('You are doing this too quickly. Wait a few seconds.');
     }
@@ -768,10 +824,7 @@ export class ChatService implements OnModuleInit {
     return changed;
   }
 
-  private async showChange(
-    message: MessageDocument,
-    to: 'members' | 'viewers',
-  ) {
+  async showChange(message: MessageDocument, to: 'members' | 'viewers') {
     const [view] = await this.views.present([message]);
     // Room lists show the last message, so they must hear about new text too.
     if (to === 'members') {
@@ -793,11 +846,41 @@ export class ChatService implements OnModuleInit {
   }
 }
 
-/** A message is a text and/or picture, a poll with its question, or a recording. */
+const called = (names: string[]) => ({
+  username: { $in: names },
+  notify: { $ne: 'off' as const },
+});
+
+/** The person who plans it comes. */
+function eventOf(
+  { eventAt, eventPlace }: SendMessageDto,
+  sender: string,
+): ChatEvent | undefined {
+  if (!eventAt) return undefined;
+  const startsAt = inFuture(eventAt);
+  const before = new Date(startsAt.getTime() - REMIND_BEFORE_MS);
+  return {
+    startsAt,
+    place: eventPlace ?? '',
+    answers: [{ username: sender, answer: 'going' }],
+    remindAt: before.getTime() > Date.now() ? before : startsAt,
+  };
+}
+
+/** A message is a text and/or picture, a poll or event with its name, or a recording. */
 function checkContent(content: string, dto: SendMessageDto) {
+  if (dto.eventPlace !== undefined && !dto.eventAt) {
+    throw new BadRequestException('Choose a date and a time');
+  }
   if (dto.voiceId) {
-    if (!dto.voiceSeconds || content || dto.imageId || dto.pollOptions) {
+    const more = content || dto.imageId || dto.pollOptions || dto.eventAt;
+    if (!dto.voiceSeconds || more) {
       throw new BadRequestException('A voice message is sent on its own');
+    }
+  } else if (dto.eventAt) {
+    if (!content) throw new BadRequestException('An event needs a name');
+    if (dto.imageId || dto.pollOptions) {
+      throw new BadRequestException('An event is sent on its own');
     }
   } else if (dto.pollOptions) {
     if (!content) throw new BadRequestException('A poll needs a question');
@@ -820,12 +903,6 @@ const filesOf = (dto: SendMessageDto): Pick<Message, 'image' | 'voice'> => ({
 
 const whatItSays = ({ content, voice }: Message) =>
   content || (voice ? 'A voice message' : 'A picture');
-
-const shortText = ({
-  content,
-  voice,
-}: Pick<MessageView, 'content'> & { voice?: object | null }) =>
-  content || (voice ? 'Sent a voice message' : 'Sent a picture');
 
 /** Only the people who run a room may call everybody in it. */
 const callsEveryone = (content: string, room: string, role: Role) =>

@@ -27,7 +27,7 @@ import { MembersService } from '../rooms/members.service';
 import { RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
 import {
-  BrowseDto,
+  SwitchDto,
   OpenRoomDto,
   SeenDto,
   SendMessageDto,
@@ -155,9 +155,18 @@ export class ChatGateway
   /** While someone looks at the public rooms, they are told when the list changes. */
   @SubscribeMessage('browse')
   browse(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
-    return this.handle(socket, BrowseDto, body, async ({ on }) => {
+    return this.handle(socket, SwitchDto, body, async ({ on }) => {
       await this.live.browse(socket, on);
       return {};
+    });
+  }
+
+  /** A hidden page leaves notifications to the browser, see PushService. */
+  @SubscribeMessage('away')
+  away(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, SwitchDto, body, ({ on }) => {
+      socket.data.away = on;
+      return Promise.resolve({});
     });
   }
 

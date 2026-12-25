@@ -67,7 +67,7 @@ describe('connection and pictures', () => {
     });
 
     it('are limited per person, not per network', async () => {
-      for (let i = 0; i < 20; i++) await upload();
+      for (let i = 0; i < 60; i++) await upload();
       await chat.t
         .http()
         .post('/chat/images')
