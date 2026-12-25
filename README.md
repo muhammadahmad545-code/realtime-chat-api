@@ -26,6 +26,7 @@ In the code, the addresses and the database a group is called a room.
 - **Accounts**: every username exists once, and can be checked before signing up. Sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
 - **Profiles**: picture, display name, status and a short description.
 - **Groups**: public groups anyone can find and join, or private groups with an invitation link or personal invitation. Each has a name, an owner, admins, a description, a picture or an emoji and a limit on the number of people. Several groups may have the same name: the server gives each its own address.
+- **Delete a chat for yourself**: it leaves your list and you never see its old messages again, in no list, search or link. The others keep them, and you stay in a group. What both people have deleted from a direct conversation is erased from the database, with its files.
 - **Direct messages**: a conversation between two people. It can be hidden, and people can be blocked.
 - **Messages**: text, pictures, documents, stickers and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
 - **Stickers**: a set that is always there, and up to 50 of your own, made from a picture or kept from a message.
@@ -119,7 +120,7 @@ Send the token as `Authorization: Bearer <token>`. Try every endpoint in the doc
 |---|---|
 | Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me`, `/auth/free/:username` · `GET, DELETE /auth/sessions` |
 | People | `GET /users?q=` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete` |
-| Groups | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `PUT, DELETE /rooms/:room/picture` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread` · `PUT /rooms/:room/timer` |
+| Groups | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `PUT, DELETE /rooms/:room/picture` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread`, `clear` · `PUT /rooms/:room/timer` |
 | Direct messages | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username` |
 | Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
 | Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
@@ -153,7 +154,7 @@ const reply = await socket.emitWithAck('join', { room: 'general' });
 |---|---|---|
 | `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
 | `message:update` | A message was edited, deleted, pinned, or got a reaction, a vote or an answer | People who have it open; edits and deletions go to all members |
-| `messages:gone` | Messages disappeared by themselves | All members |
+| `messages:gone` | Messages disappeared by themselves, or up to `upTo` because you deleted the chat for yourself | All members, or only you |
 | `ready` | This connection now hears everything. Load your lists now, not before | You, on this connection |
 | `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
 | `profile` | Someone changed their name, picture or status | People who share a room with them |

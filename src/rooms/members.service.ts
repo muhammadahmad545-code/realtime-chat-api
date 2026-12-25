@@ -345,6 +345,8 @@ export class MembersService implements OnModuleInit {
       member.favourite = dto.favourite || undefined;
     }
     if (dto.top !== undefined) member.top = dto.top || undefined;
+    // Whoever wants it there wants to see it.
+    if (dto.top || dto.favourite) member.hiddenUpTo = undefined;
     await member.save();
     this.live.toUser(username, 'rooms');
   }

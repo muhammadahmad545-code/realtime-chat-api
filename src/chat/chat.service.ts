@@ -8,7 +8,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, QueryFilter, Types } from 'mongoose';
 import { containsText, isDuplicateKey, searching } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { StorageService } from '../common/storage.service';
@@ -24,9 +24,11 @@ import { mayHandle, MembersService, NO_ROOM } from '../rooms/members.service';
 import {
   isDirect,
   Member,
+  readableBy,
   Report,
   Role,
   Room,
+  stillHas,
   titleOf,
 } from '../rooms/rooms.schemas';
 import { SavedService } from '../saved/saved.service';
@@ -57,7 +59,7 @@ const MAX_REACTIONS = 300;
 const MAX_DIFFERENT_REACTIONS = 20;
 const MAX_MENTIONS = 20;
 const SHARED_PAGE = 30;
-const EXPIRED_AT_ONCE = 200;
+const AT_ONCE = 200;
 const HOUR_MS = 60 * 60_000;
 const MAX_MESSAGES_PER_DAY = 3000;
 const REMIND_BEFORE_MS = 30 * 60_000;
@@ -405,7 +407,8 @@ export class ChatService implements OnModuleInit {
 
   /** Your own messages, or for admins those of people with a lower role. */
   async remove(username: string, id: string) {
-    const message = await this.find(username, id);
+    // Also after an admin deleted the chat for themselves: it may have been reported.
+    const message = await this.find(username, id, true);
     if (message.sender !== username) {
       await this.members.needRankOver(message.room, username, message.sender);
     }
@@ -614,11 +617,11 @@ export class ChatService implements OnModuleInit {
     room: string,
     { before, after, around }: HistoryDto = {},
   ) {
-    await this.members.need(room, username);
+    const me = await this.members.need(room, username);
     if (around) {
       const [older, newer] = await Promise.all([
-        this.page(room, 'older', around, PAGE_SIZE / 2),
-        this.page(room, 'newer', around, PAGE_SIZE / 2, true),
+        this.page(me, 'older', around, PAGE_SIZE / 2),
+        this.page(me, 'newer', around, PAGE_SIZE / 2, true),
       ]);
       return {
         messages: await this.views.present([...older.found, ...newer.found]),
@@ -627,8 +630,8 @@ export class ChatService implements OnModuleInit {
       };
     }
     const { found, more } = after
-      ? await this.page(room, 'newer', after, PAGE_SIZE)
-      : await this.page(room, 'older', before, PAGE_SIZE);
+      ? await this.page(me, 'newer', after, PAGE_SIZE)
+      : await this.page(me, 'older', before, PAGE_SIZE);
     return {
       messages: await this.views.present(found),
       hasMore: after ? true : more,
@@ -637,7 +640,7 @@ export class ChatService implements OnModuleInit {
   }
 
   private async page(
-    room: string,
+    me: Member,
     direction: 'older' | 'newer',
     from: string | undefined,
     size: number,
@@ -647,8 +650,10 @@ export class ChatService implements OnModuleInit {
     const compare = older ? '$lt' : included ? '$gte' : '$gt';
     const found = await this.messages
       .find({
-        room,
-        ...(from && { _id: { [compare]: new Types.ObjectId(from) } }),
+        $and: [
+          readableBy([me]),
+          from ? { _id: { [compare]: new Types.ObjectId(from) } } : {},
+        ],
       })
       .sort({ _id: older ? -1 : 1 })
       .limit(size + 1);
@@ -658,20 +663,20 @@ export class ChatService implements OnModuleInit {
   }
 
   async pins(username: string, room: string) {
-    await this.members.need(room, username);
+    const me = await this.members.need(room, username);
     return this.views.present(
       await this.messages
-        .find({ room, pinnedAt: { $exists: true } })
+        .find({ ...readableBy([me]), pinnedAt: { $exists: true } })
         .sort({ pinnedAt: -1 }),
     );
   }
 
   /** The newest messages that contain the text. */
   async search(username: string, room: string, text: string) {
-    await this.members.need(room, username);
+    const me = await this.members.need(room, username);
     const found = await searching(
       this.messages
-        .find({ room, ...says(text) })
+        .find({ $and: [readableBy([me]), says(text)] })
         .sort({ _id: -1 })
         .limit(SEARCH_LIMIT)
         .maxTimeMS(SEARCH_MS),
@@ -684,10 +689,7 @@ export class ChatService implements OnModuleInit {
     const mine = await this.memberships.find({ username });
     const found = await searching(
       this.messages
-        .find({
-          room: { $in: mine.map((member) => member.room) },
-          ...says(text),
-        })
+        .find({ $and: [readableBy(mine), says(text)] })
         .sort({ _id: -1 })
         .limit(SEARCH_LIMIT)
         .maxTimeMS(SEARCH_MS),
@@ -704,14 +706,16 @@ export class ChatService implements OnModuleInit {
 
   /** Pictures, recordings or links that were sent in a room, newest first. */
   async shared(username: string, room: string, kind: Shared, before?: string) {
-    await this.members.need(room, username);
+    const me = await this.members.need(room, username);
     const found = await searching(
       this.messages
         .find({
-          room,
+          $and: [
+            readableBy([me]),
+            SHARED_FILTER[kind],
+            before ? { _id: { $lt: new Types.ObjectId(before) } } : {},
+          ],
           deletedAt: { $exists: false },
-          ...SHARED_FILTER[kind],
-          ...(before && { _id: { $lt: new Types.ObjectId(before) } }),
         })
         .sort({ _id: -1 })
         .limit(SHARED_PAGE + 1)
@@ -780,22 +784,66 @@ export class ChatService implements OnModuleInit {
 
   // ---- Clean-up ----
 
+  /**
+   * Deletes a chat for one person: it leaves their list, and what was written so far is
+   * gone for them. The others keep everything. They stay in a group, and the chat comes
+   * back with the next message.
+   */
+  async clear(username: string, room: string) {
+    await this.members.need(room, username);
+    const chat = await this.rooms.findOne({ name: room });
+    if (!chat) throw new NotFoundException(NO_ROOM);
+    const upTo = chat.lastMessageId ?? chat._id;
+    await this.memberships.updateOne(
+      { room, username },
+      {
+        $max: { clearedUpTo: upTo, hiddenUpTo: upTo },
+        $unset: { top: 1, favourite: 1, markedUnread: 1 },
+      },
+    );
+    await Promise.all([
+      this.notifications.forgetUpTo(username, room, upTo),
+      this.saved.forgetUpTo(username, room, upTo),
+      this.reminders.forgetUpTo(username, room, upTo),
+    ]);
+    this.live.toUser(username, 'messages:gone', {
+      room,
+      ids: [],
+      upTo: upTo.toString(),
+    });
+    if (isDirect(room)) await this.eraseForBoth(room);
+  }
+
+  /** What both people have deleted is of no use to anyone. */
+  private async eraseForBoth(room: string) {
+    const members = await this.memberships.find({ room });
+    const marks = members.map((member) => member.clearedUpTo?.toString());
+    if (marks.some((mark) => !mark)) return;
+    const oldest = new Types.ObjectId(marks.sort()[0]);
+    const filter = { room, _id: { $lte: oldest } };
+    while ((await this.takeAway(filter)).length === AT_ONCE);
+  }
+
+  /** Really deletes some messages, with their files and everywhere they show. */
+  private async takeAway(filter: QueryFilter<Message>) {
+    const over = await this.messages.find(filter).limit(AT_ONCE);
+    if (!over.length) return over;
+    const ids = over.map((message) => message._id);
+    // First the message: if this stops halfway, nothing points to a missing file.
+    await this.messages.deleteMany({ _id: { $in: ids } });
+    await Promise.all([
+      this.removeFiles(...over),
+      this.notifications.forgetMessages(ids),
+      this.saved.forgetMessages(ids),
+      this.reminders.forgetMessages(ids),
+    ]);
+    return over;
+  }
+
   /** Takes messages away whose time is over, with their files and everywhere they show. */
   async removeExpired() {
     for (;;) {
-      const over = await this.messages
-        .find({ expiresAt: { $lte: new Date() } })
-        .limit(EXPIRED_AT_ONCE);
-      if (!over.length) return;
-      const ids = over.map((message) => message._id);
-      // First the message: if this stops halfway, nothing points to a missing file.
-      await this.messages.deleteMany({ _id: { $in: ids } });
-      await Promise.all([
-        this.removeFiles(...over),
-        this.notifications.forgetMessages(ids),
-        this.saved.forgetMessages(ids),
-        this.reminders.forgetMessages(ids),
-      ]);
+      const over = await this.takeAway({ expiresAt: { $lte: new Date() } });
       const byRoom = new Map<string, string[]>();
       for (const { room, id } of over) {
         byRoom.set(room, [...(byRoom.get(room) ?? []), id]);
@@ -803,7 +851,7 @@ export class ChatService implements OnModuleInit {
       for (const [room, gone] of byRoom) {
         this.live.toMembers(room, 'messages:gone', { room, ids: gone });
       }
-      if (over.length < EXPIRED_AT_ONCE) return;
+      if (over.length < AT_ONCE) return;
     }
   }
 
@@ -840,7 +888,11 @@ export class ChatService implements OnModuleInit {
   // ---- Helpers ----
 
   /** A message in a room this person is in. The same answer for every other case. */
-  async find(username: string, id: string): Promise<MessageDocument> {
+  async find(
+    username: string,
+    id: string,
+    alsoCleared = false,
+  ): Promise<MessageDocument> {
     if (!this.changeLimit.allow(username)) {
       throw tooFast('You are doing this too quickly. Wait a few seconds.');
     }
@@ -850,8 +902,8 @@ export class ChatService implements OnModuleInit {
     });
     const member =
       message &&
-      (await this.memberships.exists({ room: message.room, username }));
-    if (!message || !member) {
+      (await this.memberships.findOne({ room: message.room, username }));
+    if (!member || !(alsoCleared || stillHas(member, message._id))) {
       throw new NotFoundException('This message does not exist any more');
     }
     return message;

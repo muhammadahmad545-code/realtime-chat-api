@@ -13,7 +13,7 @@ import { inFuture } from '../common/time';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { Member } from '../rooms/rooms.schemas';
+import { Member, stillHas } from '../rooms/rooms.schemas';
 import { Reminder } from './reminder.schema';
 
 const MAX_REMINDERS = 50;
@@ -136,6 +136,15 @@ export class RemindersService implements OnModuleInit {
     people.forEach((username) => this.live.toUser(username, 'reminders'));
   }
 
+  async forgetUpTo(username: string, room: string, last: Types.ObjectId) {
+    const { deletedCount } = await this.reminders.deleteMany({
+      username,
+      room,
+      messageId: { $lte: last },
+    });
+    if (deletedCount) this.live.toUser(username, 'reminders');
+  }
+
   async forgetRoom(room: string, username?: string) {
     await this.reminders.deleteMany({ room, ...(username && { username }) });
   }
@@ -151,8 +160,7 @@ export class RemindersService implements OnModuleInit {
       deletedAt: { $exists: false },
     });
     const room = message?.room;
-    return room && (await this.memberships.exists({ room, username }))
-      ? message
-      : null;
+    const member = room && (await this.memberships.findOne({ room, username }));
+    return member && stillHas(member, _id) ? message : null;
   }
 }

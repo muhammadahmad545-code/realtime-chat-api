@@ -154,6 +154,16 @@ export class NotificationsService implements OnModuleInit {
     await this.forget({ messageId: { $in: ids }, type: { $nin: keep } });
   }
 
+  /** Someone deleted a chat for themselves. Reports still have to be handled. */
+  async forgetUpTo(to: string, room: string, last: Types.ObjectId) {
+    await this.forget({
+      to,
+      room,
+      messageId: { $lte: last },
+      type: { $ne: 'report' },
+    });
+  }
+
   async forgetRoom(room: string, username?: string) {
     await this.forget(username ? { room, to: username } : { room });
   }

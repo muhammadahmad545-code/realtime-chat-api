@@ -10,7 +10,7 @@ import { ChatService } from '../chat/chat.service';
 import { MessageViews } from '../chat/message-views';
 import { DirectService } from '../direct/direct.service';
 import { MembersService } from '../rooms/members.service';
-import { Member } from '../rooms/rooms.schemas';
+import { Member, readableBy } from '../rooms/rooms.schemas';
 import { CANCELLED, EventNews } from './event-news';
 
 const LIST_SIZE = 50;
@@ -97,13 +97,12 @@ export class EventsService {
 
   /** What is coming up, soonest first: in one chat, or in all of them. */
   async upcoming(username: string, room?: string) {
-    if (room) await this.members.need(room, username);
     const mine = room
-      ? [room]
-      : (await this.memberships.find({ username })).map((m) => m.room);
+      ? [await this.members.need(room, username)]
+      : await this.memberships.find({ username });
     const found = await this.messages
       .find({
-        room: { $in: mine },
+        ...readableBy(mine),
         'event.startsAt': { $gt: new Date(Date.now() - STILL_ON_MS) },
         'event.cancelledAt': { $exists: false },
         deletedAt: { $exists: false },

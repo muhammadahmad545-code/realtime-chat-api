@@ -4,7 +4,7 @@ import { Model, Types } from 'mongoose';
 import { Message } from '../chat/chat.schemas';
 import { DirectService } from '../direct/direct.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { isDirect, Member } from '../rooms/rooms.schemas';
+import { isDirect, Member, stillHas } from '../rooms/rooms.schemas';
 
 export const CANCELLED = 'This event was cancelled';
 
@@ -47,6 +47,7 @@ export class EventNews {
     ]);
     await this.notifications.add(
       members
+        .filter((member) => stillHas(member, _id))
         .map((member) => member.username)
         .filter((username) => !blocked.has(username)),
       {

@@ -135,15 +135,37 @@ export class Member {
   @Prop({ type: Types.ObjectId })
   readUpTo?: Types.ObjectId;
 
-  /** A direct conversation stays off the list until there is a message after this one. */
+  /** The chat stays off this person's list until there is a message after this one. */
   @Prop({ type: Types.ObjectId })
   hiddenUpTo?: Types.ObjectId;
+
+  /** They deleted the chat for themselves: they never see this message or older ones. */
+  @Prop({ type: Types.ObjectId })
+  clearedUpTo?: Types.ObjectId;
 
   @Prop({ type: Date, default: () => new Date() })
   joinedAt: Date;
 }
 export type MemberDocument = HydratedDocument<Member>;
 export const MemberSchema = SchemaFactory.createForClass(Member);
+
+/** Whether someone in the chat still has this message, or deleted the chat since. */
+export const stillHas = (
+  { clearedUpTo }: Pick<Member, 'clearedUpTo'>,
+  id: Types.ObjectId,
+) => !clearedUpTo || id.toString() > clearedUpTo.toString();
+
+/** Finds the messages someone still has in the chats they are in. */
+export function readableBy(members: Pick<Member, 'room' | 'clearedUpTo'>[]) {
+  const whole = members.filter((member) => !member.clearedUpTo);
+  const all = { room: { $in: whole.map(({ room }) => room) } };
+  if (whole.length === members.length) return all;
+  const rest = members
+    .filter((member) => member.clearedUpTo)
+    .map(({ room, clearedUpTo }) => ({ room, _id: { $gt: clearedUpTo } }));
+  return { $or: [all, ...rest] };
+}
+
 MemberSchema.index({ room: 1, username: 1 }, { unique: true });
 MemberSchema.index({ username: 1 });
 MemberSchema.index({ quietUntil: 1 }, { sparse: true });

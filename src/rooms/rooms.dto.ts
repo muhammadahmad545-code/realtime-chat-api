@@ -119,6 +119,13 @@ export class RemoveMemberDto {
   ban?: string;
 }
 
+export class MyRoomsDto {
+  @ApiProperty({ required: false, example: 'true' })
+  @CanBeMissing()
+  @IsBooleanString()
+  off?: string;
+}
+
 export class MyRoomDto {
   @ApiProperty({ required: false, enum: NOTIFY })
   @CanBeMissing()

@@ -38,10 +38,12 @@ import {
   MemberDocument,
   Mute,
   Notify,
+  readableBy,
   Report,
   Role,
   Room,
   RoomDocument,
+  stillHas,
   titleOf,
 } from './rooms.schemas';
 
@@ -102,11 +104,12 @@ const toInfo = (
   person,
 });
 
-/** Whether a direct conversation belongs on this person's list. */
-const isShown = (room: RoomDocument, { hiddenUpTo }: Member) =>
-  !isDirect(room.name) ||
-  (!!room.lastMessageId &&
-    (!hiddenUpTo || room.lastMessageId.toString() > hiddenUpTo.toString()));
+/** Whether a chat belongs on this person's list. */
+function isShown({ name, lastMessageId }: RoomDocument, member: Member) {
+  const { hiddenUpTo } = member;
+  if (!lastMessageId) return !isDirect(name) && !hiddenUpTo;
+  return !hiddenUpTo || lastMessageId.toString() > hiddenUpTo.toString();
+}
 
 @Injectable()
 export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
@@ -181,18 +184,29 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     }
   }
 
-  /** The groups and conversations someone is in: kept on top, then the most recently active. */
-  async mine(username: string): Promise<RoomSummary[]> {
+  /**
+   * The groups and conversations someone is in: kept on top, then the most recently active.
+   * Or those they took off their list, so that they can still be found.
+   */
+  async mine(username: string, offList = false): Promise<RoomSummary[]> {
     const memberships = await this.members.roomsOf(username);
     const byRoom = new Map(memberships.map((member) => [member.room, member]));
     const found = await this.rooms.find({ name: { $in: [...byRoom.keys()] } });
-    const rooms = found.filter((room) => isShown(room, byRoom.get(room.name)!));
+    const rooms = found.filter((room) => {
+      const shown = isShown(room, byRoom.get(room.name)!);
+      if (!offList) return shown;
+      // Someone who only looked at an empty conversation is not given away.
+      return !shown && (!isDirect(room.name) || !!room.lastMessageId);
+    });
     const [people, last] = await Promise.all([
       this.direct.peopleIn(rooms, username),
       this.lastIn(rooms),
     ]);
+    const theirs = last.filter((message) =>
+      stillHas(byRoom.get(message.room)!, message._id),
+    );
     const lastByRoom = new Map(
-      (await this.views.present(last)).map((view) => [view.room, view]),
+      (await this.views.present(theirs)).map((view) => [view.room, view]),
     );
 
     const summaries = await Promise.all(
@@ -239,21 +253,25 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     return [...found, ...older.flatMap((message) => message ?? [])];
   }
 
-  private async unread(
-    { room, username, readUpTo }: MemberDocument,
-    lastMessageId?: Types.ObjectId,
-  ) {
-    if (!lastMessageId || readUpTo?.equals(lastMessageId)) {
+  private async unread(member: MemberDocument, lastMessageId?: Types.ObjectId) {
+    const { username, readUpTo } = member;
+    if (
+      !lastMessageId ||
+      readUpTo?.equals(lastMessageId) ||
+      !stillHas(member, lastMessageId)
+    ) {
       return { unread: 0, mentions: 0 };
     }
     const isNew = {
-      room,
+      ...readableBy([member]),
       sender: { $ne: username },
       deletedAt: { $exists: false },
-      ...(readUpTo && { _id: { $gt: readUpTo } }),
     };
+    const after = readUpTo ? { _id: { $gt: readUpTo } } : {};
     const count = (filter: object) =>
-      this.messages.countDocuments({ ...isNew, ...filter }).limit(UNREAD_LIMIT);
+      this.messages
+        .countDocuments({ $and: [isNew, after, filter] })
+        .limit(UNREAD_LIMIT);
     const unread = await count({});
     return {
       unread,

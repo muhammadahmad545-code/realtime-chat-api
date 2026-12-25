@@ -10,7 +10,7 @@ import { Message } from '../chat/chat.schemas';
 import { MessageViews } from '../chat/message-views';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
-import { Member } from '../rooms/rooms.schemas';
+import { Member, stillHas } from '../rooms/rooms.schemas';
 import { Saved } from './saved.schema';
 
 export const MAX_SAVED = 200;
@@ -70,7 +70,8 @@ export class SavedService implements OnModuleInit {
       deletedAt: { $exists: false },
     });
     const room = message?.room;
-    if (!room || !(await this.memberships.exists({ room, username }))) {
+    const member = room && (await this.memberships.findOne({ room, username }));
+    if (!member || !stillHas(member, messageId)) {
       throw new NotFoundException('This message does not exist any more');
     }
     const all = await this.saved.countDocuments(await this.open(username));
@@ -94,6 +95,10 @@ export class SavedService implements OnModuleInit {
 
   async forgetMessages(ids: Types.ObjectId[]) {
     await this.saved.deleteMany({ messageId: { $in: ids } });
+  }
+
+  async forgetUpTo(username: string, room: string, last: Types.ObjectId) {
+    await this.saved.deleteMany({ username, room, messageId: { $lte: last } });
   }
 
   async forgetRoom(room: string) {

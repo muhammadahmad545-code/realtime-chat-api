@@ -33,6 +33,7 @@ import {
   CreateRoomDto,
   InviteCodeDto,
   MyRoomDto,
+  MyRoomsDto,
   RemoveMemberDto,
   RoomDto,
   RoomMemberDto,
@@ -60,9 +61,10 @@ export class RoomsController {
   @ApiOperation({
     summary:
       'Your groups and conversations, with the last message and unread count',
+    description: 'With off=true you get those you took off your list instead.',
   })
-  mine(@Me() me: string) {
-    return this.rooms.mine(me);
+  mine(@Me() me: string, @Query() { off }: MyRoomsDto) {
+    return this.rooms.mine(me, off === 'true');
   }
 
   @Post('rooms')
@@ -135,6 +137,17 @@ export class RoomsController {
   @ApiOperation({ summary: 'Delete a group with all its messages (owner)' })
   remove(@Me() me: string, @Param() { room }: RoomDto) {
     return this.rooms.remove(me, room);
+  }
+
+  @Post('rooms/:room/clear')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Delete a chat for yourself',
+    description:
+      'It leaves your list, and you no longer see what was written so far. Nothing changes for the others, and you stay in a group. It comes back with the next message.',
+  })
+  clear(@Me() me: string, @Param() { room }: RoomDto) {
+    return this.chat.clear(me, room);
   }
 
   @Post('rooms/:room/join')
