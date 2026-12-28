@@ -379,6 +379,7 @@ export class MembersService implements OnModuleInit {
     if (dto.lists) await this.putOnLists(member, dto.lists);
     if (dto.colour !== undefined) member.colour = dto.colour || undefined;
     if (dto.backdrop !== undefined) member.backdrop = dto.backdrop || undefined;
+    if (dto.sound !== undefined) member.sound = dto.sound || undefined;
     // Whoever wants it there wants to see it.
     if (dto.top || dto.favourite) member.hiddenUpTo = undefined;
     await member.save();

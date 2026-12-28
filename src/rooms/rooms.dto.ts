@@ -220,6 +220,15 @@ export class MyRoomDto {
   @CanBeMissing()
   @Matches(LOOK, { message: 'There is no such background' })
   backdrop?: string;
+
+  @ApiProperty({
+    required: false,
+    example: 'bell',
+    description: 'What you hear when someone writes here. Empty for as usual.',
+  })
+  @CanBeMissing()
+  @Matches(LOOK, { message: 'There is no such sound' })
+  sound?: string;
 }
 
 export class TimerDto {

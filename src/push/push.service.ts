@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -11,9 +12,10 @@ import { Model } from 'mongoose';
 import * as webPush from 'web-push';
 import { APP_CONFIG, AppConfig } from '../config';
 import { LiveService } from '../live/live.service';
-import { User } from '../users/user.schema';
+import { QuietHours, User } from '../users/user.schema';
 import { SubscribeDto } from './push.dto';
 import { PushKeys, Subscription } from './push.schemas';
+import { isQuiet, isZone } from './quiet';
 
 const KEYS = 'push keys';
 const MAX_BROWSERS = 20;
@@ -32,6 +34,8 @@ export interface Note {
   tag: string;
   /** The page it opens. */
   url: string;
+  /** Nothing that someone wrote. It also shows where people hide what messages say. */
+  plain?: true;
   /** For how many seconds it is worth knowing. A day if nothing is said. */
   keep?: number;
 }
@@ -71,7 +75,7 @@ export class PushService implements OnModuleInit {
 
   async settings(username: string, sessionId: string) {
     const [user, mine] = await Promise.all([
-      this.users.findOne({ username }).select('pausedUntil'),
+      this.users.findOne({ username }).select('pausedUntil quietHours'),
       this.subscriptions.findOne({ _id: sessionId }),
     ]);
     return {
@@ -79,6 +83,7 @@ export class PushService implements OnModuleInit {
       /** The address this sign-in gets its notifications at. */
       endpoint: mine?.endpoint ?? null,
       pausedUntil: stillPaused(user?.pausedUntil)?.toISOString() ?? null,
+      quietHours: user?.quietHours ?? null,
     };
   }
 
@@ -132,6 +137,43 @@ export class PushService implements OnModuleInit {
     return { pausedUntil };
   }
 
+  async setQuietHours(username: string, hours: QuietHours | null) {
+    if (hours && hours.from === hours.to) {
+      throw new BadRequestException('Choose two different times');
+    }
+    if (hours && !isZone(hours.zone)) {
+      throw new BadRequestException('There is no such time zone');
+    }
+    await this.users.updateOne(
+      { username },
+      hours ? { $set: { quietHours: hours } } : { $unset: { quietHours: 1 } },
+    );
+    this.live.toUser(username, 'quiet', { quietHours: hours });
+    return { quietHours: hours };
+  }
+
+  /** Who has paused them, or has quiet hours now. */
+  private async quietPeople(among: string[]): Promise<Set<string>> {
+    const found = await this.users
+      .find({
+        username: { $in: among },
+        $or: [
+          { pausedUntil: { $gt: new Date() } },
+          { quietHours: { $exists: true } },
+        ],
+      })
+      .select('username pausedUntil quietHours')
+      .lean();
+    return new Set(
+      found
+        .filter(
+          ({ pausedUntil, quietHours }) =>
+            stillPaused(pausedUntil) || (quietHours && isQuiet(quietHours)),
+        )
+        .map(({ username }) => username),
+    );
+  }
+
   /**
    * Tells these people, wherever the website is closed. Never throws and is not waited for:
    * a message is sent even if nobody can be told about it.
@@ -150,13 +192,9 @@ export class PushService implements OnModuleInit {
     // An open page shows it by itself.
     const closed = found.filter(({ _id }) => !this.live.isOpen(_id));
     if (!closed.length) return;
-    const paused = evenPaused
-      ? []
-      : await this.users.distinct('username', {
-          username: { $in: closed.map((to) => to.username) },
-          pausedUntil: { $gt: new Date() },
-        });
-    const quiet = new Set(paused);
+    const quiet = evenPaused
+      ? new Set<string>()
+      : await this.quietPeople(closed.map((to) => to.username));
     const short = {
       ...note,
       title: note.title.slice(0, TEXT_LENGTH),

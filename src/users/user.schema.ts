@@ -4,6 +4,20 @@ import { HydratedDocument } from 'mongoose';
 /** Makes "Ahmad" and "ahmad" the same name, so nobody can pose as someone else. */
 export const IGNORE_CASE = { locale: 'en', strength: 2 } as const;
 
+/** The same hours of every day, in minutes since midnight. */
+@Schema({ _id: false })
+export class QuietHours {
+  @Prop({ required: true })
+  from: number;
+
+  @Prop({ required: true })
+  to: number;
+
+  /** Such as Asia/Karachi. The server may be in another part of the world. */
+  @Prop({ required: true })
+  zone: string;
+}
+
 @Schema({ collection: 'users', timestamps: true, versionKey: false })
 export class User {
   /** Never changes: rooms and messages point to people by this name. */
@@ -36,6 +50,10 @@ export class User {
   /** No notifications on any device until then. */
   @Prop({ type: Date })
   pausedUntil?: Date;
+
+  /** No notifications at these hours, every day. */
+  @Prop({ type: SchemaFactory.createForClass(QuietHours) })
+  quietHours?: QuietHours;
 
   /** When the last page of theirs was closed. */
   @Prop({ type: Date })

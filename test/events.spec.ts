@@ -446,10 +446,24 @@ describe('events, reminders and notifications while the website is closed', () =
       await settled();
       expect(sent[1].note).toMatchObject({ title: 'Your reminder' });
       await as(chat.bob, 'put', '/push/pause', { minutes: 0 }).expect(200);
+      // All day but ten minutes, so it does not matter when this test runs.
+      const now = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
+      const hours = { from: (now + 1430) % 1440, to: (now + 1420) % 1440 };
+      await as(chat.bob, 'put', '/push/quiet', {
+        ...hours,
+        zone: 'UTC',
+      }).expect(200);
+      await say('At night');
+      await settled();
+      expect(sent).toHaveLength(2);
+      await as(chat.bob, 'delete', '/push/quiet').expect(200);
+      await say('In the morning');
+      await settled();
+      expect(sent).toHaveLength(3);
       await as(chat.bob, 'put', '/users/me/blocked/ann').expect(204);
       await say('From someone blocked');
       await settled();
-      expect(sent).toHaveLength(2);
+      expect(sent).toHaveLength(3);
     });
 
     it('end with the sign-in', async () => {
@@ -586,6 +600,30 @@ describe('events, reminders and notifications while the website is closed', () =
       ]);
       expect(text.toString()).toBe('Hello Bob\u0002');
     });
+  });
+
+  it('quiet hours are kept, and shown on all your devices', async () => {
+    const { socket } = await enter(chat.bob);
+    const told = next(socket, 'quiet');
+    const quietHours = { from: 1320, to: 420, zone: 'Asia/Karachi' };
+    const save = (body: object) => as(chat.bob, 'put', '/push/quiet', body);
+    await save(quietHours).expect(200);
+    expect(await told).toEqual({ quietHours });
+    const mine = () => get('/push', chat.bob).expect(200);
+    expect((await mine()).body.quietHours).toEqual(quietHours);
+    for (const wrong of [
+      { zone: 'Moon/Base' },
+      { to: 1320 },
+      { from: 1440 },
+      { from: -1 },
+      { from: 1.5 },
+      { zone: undefined },
+    ]) {
+      await save({ ...quietHours, ...wrong }).expect(400);
+    }
+    expect((await get('/push', chat.ann)).body.quietHours).toBeNull();
+    await as(chat.bob, 'delete', '/push/quiet').expect(200);
+    expect((await mine()).body.quietHours).toBeNull();
   });
 
   it('a pause shows on all your devices', async () => {

@@ -133,6 +133,10 @@ export class Member {
   @Prop()
   backdrop?: string;
 
+  /** And how it sounds when someone writes. */
+  @Prop()
+  sound?: string;
+
   /** In a direct conversation: they have written to the other person. */
   @Prop()
   wrote?: boolean;

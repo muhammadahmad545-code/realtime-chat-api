@@ -74,3 +74,23 @@ export class PauseDto {
   @Max(7 * 24 * 60)
   minutes: number;
 }
+
+const LAST_MINUTE = 24 * 60 - 1;
+export class QuietHoursDto {
+  @ApiProperty({ example: 1320, description: 'Minutes since midnight' })
+  @IsInt()
+  @Min(0)
+  @Max(LAST_MINUTE)
+  from: number;
+
+  @ApiProperty({ example: 420, description: 'Can be on the next day' })
+  @IsInt()
+  @Min(0)
+  @Max(LAST_MINUTE)
+  to: number;
+
+  @ApiProperty({ example: 'Asia/Karachi' })
+  @IsString()
+  @MaxLength(60)
+  zone: string;
+}

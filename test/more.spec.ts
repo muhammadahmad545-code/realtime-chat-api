@@ -363,16 +363,22 @@ describe('lists, places, contacts and status', () => {
     it('are yours alone, and one name is one list', async () => {
       const { socket } = await enter(chat.bob);
       const others = collect(socket, 'rooms');
-      await mine({ lists: [' Work ', 'Family'], colour: 'violet' });
+      await mine({
+        lists: [' Work ', 'Family'],
+        colour: 'violet',
+        sound: 'bell',
+      });
       const [room] = (await get('/rooms')).body;
       expect(room).toMatchObject({
         lists: ['Work', 'Family'],
         colour: 'violet',
         backdrop: '',
+        sound: 'bell',
       });
       expect((await get('/rooms', chat.bob)).body[0]).toMatchObject({
         lists: [],
         colour: '',
+        sound: '',
       });
       await wait(100);
       expect(others).toHaveLength(0);
@@ -380,11 +386,13 @@ describe('lists, places, contacts and status', () => {
       await makeRoom('second');
       await mine({ lists: ['WORK'] }, chat.ann, 'second');
       expect((await get('/rooms/second')).body.lists).toEqual(['Work']);
-      await mine({ lists: [], colour: '', backdrop: 'dots' });
+      await mine({ sound: '../bell' }).expect(400);
+      await mine({ lists: [], colour: '', backdrop: 'dots', sound: '' });
       expect((await get('/rooms/general')).body).toMatchObject({
         lists: [],
         colour: '',
         backdrop: 'dots',
+        sound: '',
       });
     });
 

@@ -12,7 +12,7 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, CurrentSession, Me } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
 import type { Session } from '../auth/auth.service';
-import { PauseDto, SubscribeDto } from './push.dto';
+import { PauseDto, QuietHoursDto, SubscribeDto } from './push.dto';
 import { PushService } from './push.service';
 
 @ApiTags('Notifications')
@@ -56,5 +56,17 @@ export class PushController {
   @ApiOperation({ summary: 'No notifications on any device for a while' })
   pause(@Me() me: string, @Body() { minutes }: PauseDto) {
     return this.push.pause(me, minutes);
+  }
+
+  @Put('quiet')
+  @ApiOperation({ summary: 'No notifications at the same hours of every day' })
+  quiet(@Me() me: string, @Body() hours: QuietHoursDto) {
+    return this.push.setQuietHours(me, hours);
+  }
+
+  @Delete('quiet')
+  @ApiOperation({ summary: 'Notifications at all hours again' })
+  notQuiet(@Me() me: string) {
+    return this.push.setQuietHours(me, null);
   }
 }

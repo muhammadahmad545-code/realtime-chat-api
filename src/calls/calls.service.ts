@@ -128,6 +128,7 @@ export class CallsService implements OnModuleDestroy {
     this.push.tell([other], {
       title: people.get(me)?.name ?? me,
       body: `Incoming ${video ? 'video' : 'voice'} call`,
+      plain: true,
       // What becomes of the call takes its place.
       ...noteOf(room),
     });
@@ -234,6 +235,7 @@ export class CallsService implements OnModuleDestroy {
         this.push.tell([callee.username], {
           title: people.get(caller.username)?.name ?? caller.username,
           body,
+          plain: true,
           ...noteOf(room),
         }),
       )

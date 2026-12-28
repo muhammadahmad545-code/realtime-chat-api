@@ -81,9 +81,10 @@ export interface RoomSummary extends RoomInfo {
   favourite: boolean;
   /** Your own lists that it is on. */
   lists: string[];
-  /** How this chat looks for you. Empty like your other chats. */
+  /** How this chat looks and sounds for you. Empty like your other chats. */
   colour: string;
   backdrop: string;
+  sound: string;
   /** Put aside, apart from the others. */
   archived: boolean;
   /** When a mute of your own ends by itself. */
@@ -125,6 +126,7 @@ const yours = (member: Member) => ({
   lists: member.lists ?? [],
   colour: member.colour ?? '',
   backdrop: member.backdrop ?? '',
+  sound: member.sound ?? '',
   archived: !!member.archived,
   quietUntil: member.quietUntil?.toISOString() ?? null,
   mutedUntil: mutedUntil(member)?.toISOString() ?? null,
