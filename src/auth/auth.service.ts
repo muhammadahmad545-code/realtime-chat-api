@@ -174,7 +174,7 @@ export class AuthService implements OnModuleInit {
   async startTwoStep(user: UserDocument, password: string) {
     await this.confirm(user, password);
     if (await this.users.usesTwoSteps(user.id)) {
-      throw new ConflictException('This is on already');
+      throw new ConflictException('Two-step sign-in is already on');
     }
     const secret = newSecret();
     await this.users.setSecrets(user.id, {
@@ -225,7 +225,7 @@ export class AuthService implements OnModuleInit {
     ))!;
     if (!(await bcrypt.compare(password, hash))) {
       // Not 401: that would mean the sign-in itself has ended.
-      throw new ForbiddenException('That is not your current password');
+      throw new ForbiddenException('Your current password is wrong');
     }
     this.wrongTries.giveBack(key);
   }
@@ -342,5 +342,5 @@ export class AuthService implements OnModuleInit {
 }
 
 const WRONG_CODE =
-  'That code is not right, or it was used already. Take the next one.';
+  'This code is wrong or was already used. Wait for the next code in your app.';
 const signInAgain = () => new UnauthorizedException('Please sign in again');

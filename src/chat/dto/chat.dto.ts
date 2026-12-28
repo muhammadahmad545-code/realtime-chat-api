@@ -211,7 +211,7 @@ export class SendMessageDto extends RoomDto {
     required: false,
     example: 600_000,
     description:
-      'Makes this a bill that you paid; `content` is what for. In hundredths: 600000 is 6000.00.',
+      'Makes this a bill; `content` is what for. In hundredths: 600000 is 6000.00.',
   })
   @CanBeMissing()
   @IsInt({ message: 'Write how much it was' })
@@ -226,12 +226,22 @@ export class SendMessageDto extends RoomDto {
 
   @ApiProperty({
     required: false,
+    description:
+      'Username of the person who paid the whole bill. Empty when nobody has paid yet, and you when it is missing.',
+  })
+  @CanBeMissing()
+  @IsString()
+  @MaxLength(100)
+  billPaidBy?: string;
+
+  @ApiProperty({
+    required: false,
     type: [String],
     description: 'Usernames of everyone who shares it, with or without you',
   })
   @CanBeMissing()
   @IsArray()
-  @ArrayMinSize(1, { message: 'Choose who shares it' })
+  @ArrayMinSize(1, { message: 'Choose who shares the cost' })
   @ArrayMaxSize(MAX_BILL_PEOPLE, {
     message: `Up to ${MAX_BILL_PEOPLE} people can share a bill`,
   })
@@ -241,7 +251,8 @@ export class SendMessageDto extends RoomDto {
 
   @ApiProperty({
     required: false,
-    description: 'The picture can be looked at once. Only between two people.',
+    description:
+      'The other person can open the picture one time. Only between two people.',
   })
   @CanBeMissing()
   @IsBoolean()

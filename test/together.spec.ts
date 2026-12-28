@@ -258,10 +258,66 @@ describe('bills', () => {
     expect(back.body.bill.shares[2].paid).toBe(false);
   });
 
+  it('can be paid by someone else', async () => {
+    const { ann, bob, cat } = chat;
+    await makeRoom('general', [bob, cat]);
+    const people = ['ann', 'cat'];
+    const res = await send(bill({ billPaidBy: 'bob', billPeople: people }));
+    const { _id } = res.body;
+    expect(res.body.bill.payer.username).toBe('bob');
+    expect(res.body.bill.shares.map((s: any) => s.paid)).toEqual([
+      false,
+      false,
+    ]);
+    const news = await get('/notifications', bob);
+    expect(JSON.stringify(news.body)).toContain('Bill: Dinner');
+    const open = async (who: Account) => (await get('/bills', who)).body.length;
+    expect([await open(ann), await open(bob), await open(cat)]).toEqual([
+      1, 1, 1,
+    ]);
+    // Writing the bill down gives no say over the money of others.
+    await paid(ann, _id, 'cat').expect(403);
+    await paid(ann, _id, 'ann').expect(200);
+    await paid(bob, _id, 'cat').expect(200);
+    await paid(bob, _id, 'bob').expect(400);
+    expect([await open(ann), await open(bob), await open(cat)]).toEqual([
+      0, 0, 0,
+    ]);
+    // Nobody can pay someone back who is gone.
+    await send(bill({ billPaidBy: 'bob', billPeople: people })).expect(201);
+    await as(bob, 'post', '/users/me/delete', { password: PASSWORD });
+    const { messages } = await history('general');
+    expect(JSON.stringify(messages)).not.toContain('"bob"');
+    expect([await open(ann), await open(cat)]).toEqual([0, 0]);
+  });
+
+  it('can be waiting to be paid by everyone', async () => {
+    const { ann, bob, cat } = chat;
+    await makeRoom('general', [bob, cat]);
+    const res = await send(bill({ billPaidBy: '' })).expect(201);
+    const { _id } = res.body;
+    expect(res.body.bill.payer).toBeNull();
+    expect(res.body.bill.shares.some((s: any) => s.paid)).toBe(false);
+    const open = async (who: Account) => (await get('/bills', who)).body.length;
+    expect([await open(ann), await open(bob)]).toEqual([1, 1]);
+    await paid(bob, _id, 'ann').expect(403);
+    await paid(ann, _id, 'ann').expect(200);
+    await paid(bob, _id, 'bob').expect(200);
+    expect([await open(ann), await open(bob), await open(cat)]).toEqual([
+      0, 0, 1,
+    ]);
+    // Whoever made it can help the others.
+    await paid(ann, _id, 'cat').expect(200);
+    await paid(ann, _id, 'ann', false).expect(200);
+  });
+
   it('refuses what makes no sense', async () => {
     const { ann, bob } = chat;
     await makeRoom('general', [bob]);
     for (const extra of [
+      { billPaidBy: 'cat' },
+      { billPaidBy: 'bob', billPeople: ['bob'] },
+      { billPaidBy: '', billPeople: ['bob'] },
       { billPeople: ['ann', 'bob', 'cat'] },
       { billPeople: ['ann'] },
       { billPeople: ['bob', 'bob'] },

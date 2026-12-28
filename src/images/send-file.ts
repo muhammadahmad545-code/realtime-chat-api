@@ -44,7 +44,7 @@ export async function sendFile(
   if (!done) {
     response.set({ 'Cache-Control': 'no-store', 'Retry-After': '5' });
     throw new HttpException(
-      'Many files are being loaded right now. Please try again in a moment.',
+      'The app is busy right now. Please try again in a moment.',
       HttpStatus.SERVICE_UNAVAILABLE,
     );
   }

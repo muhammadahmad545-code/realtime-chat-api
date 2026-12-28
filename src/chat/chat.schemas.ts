@@ -165,7 +165,7 @@ export class Share {
   paidAt?: Date;
 }
 
-/** Something the sender paid for several people. What it was is the text of the message. */
+/** Something that several people share the cost of. What it was is the text of the message. */
 @Schema({ _id: false })
 export class Bill {
   @Prop({ required: true })
@@ -173,6 +173,10 @@ export class Bill {
 
   @Prop({ required: true })
   currency: string;
+
+  /** Who paid all of it, or empty when nobody has. Older bills were paid by the sender. */
+  @Prop()
+  payer?: string;
 
   @Prop({ type: [SchemaFactory.createForClass(Share)], required: true })
   shares: Share[];
@@ -347,6 +351,7 @@ MessageSchema.index(
 
 MessageSchema.index({ 'once.openedAt': 1 }, { sparse: true });
 MessageSchema.index({ 'bill.shares.username': 1 }, { sparse: true });
+MessageSchema.index({ 'bill.payer': 1 }, { sparse: true });
 
 // To know whether a sticker is still needed.
 MessageSchema.index({ sticker: 1 }, { sparse: true });
@@ -370,7 +375,7 @@ const whatItIs = (message: Told) => {
   if (message.location) return 'a location';
   if (message.contact) return 'a contact';
   if (message.game) return 'a game';
-  if (message.once) return 'a picture to look at once';
+  if (message.once) return 'a one-time picture';
   return 'a picture';
 };
 

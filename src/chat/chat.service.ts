@@ -147,7 +147,7 @@ export class ChatService implements OnModuleInit {
     // Not "too many requests": the website tries that again by itself.
     if (this.dayLimit.isFull(sender)) {
       throw new ForbiddenException(
-        'You have sent very many messages today. Please try again tomorrow',
+        'You have sent too many messages today. Please try again tomorrow',
       );
     }
     await this.storage.needRoomForText();
@@ -201,7 +201,7 @@ export class ChatService implements OnModuleInit {
       call && 'A call',
       game && 'A game',
       bill && 'A bill',
-      once && 'A picture to look at once',
+      once && 'A one-time picture',
     ].filter(Boolean);
     if (kind) throw new BadRequestException(`${kind} cannot be forwarded`);
     return this.send(username, { room, clientId }, message);
@@ -227,13 +227,15 @@ export class ChatService implements OnModuleInit {
         deletedAt: { $exists: false },
       }))
     ) {
-      throw new BadRequestException('The message you are answering is gone');
+      throw new BadRequestException(
+        'The message you are replying to was deleted',
+      );
     }
     if (dto.once || dto.game) await this.needPartner(dto, sender);
     const bill = await this.billOf(dto, sender);
     const everyone = !from && callsEveryone(content, dto.room, role);
     if (everyone && !this.everyoneLimit.allow(sender)) {
-      throw tooFast('You called everyone very often. Wait a few minutes.');
+      throw tooFast('You have used @everyone too often. Wait a few minutes.');
     }
     const room = await this.rooms.findOne({ name: dto.room });
     // An event stays until it is over, and a bill until everyone has paid.
@@ -246,9 +248,12 @@ export class ChatService implements OnModuleInit {
       ? undefined
       : bill && !isDirect(dto.room)
         ? // They owe something, so they hear about it like about their name.
-          bill.shares
-            .map(({ username }) => username)
-            .filter((name) => name !== sender)
+          [
+            ...new Set([
+              ...(bill.payer ? [bill.payer] : []),
+              ...bill.shares.map(({ username }) => username),
+            ]),
+          ].filter((name) => name !== sender)
         : await this.mentionsIn(dto.room, content);
     const sticker = from ? from.sticker : dto.sticker;
     if (
@@ -256,7 +261,7 @@ export class ChatService implements OnModuleInit {
       !isInPack(dto.sticker) &&
       !(await this.stickers.has(sender, dto.sticker))
     ) {
-      throw new BadRequestException('You do not have this sticker any more');
+      throw new BadRequestException('You no longer have this sticker');
     }
     const contact = dto.contact
       ? (await this.users.byUsername(dto.contact)).username
@@ -318,11 +323,11 @@ export class ChatService implements OnModuleInit {
     return { ...(await this.finish(saved)), created: true };
   }
 
-  /** A game needs someone else, and a picture to look at once exactly one. */
+  /** A game needs someone else, and a one-time picture exactly one. */
   private async needPartner({ room, once }: SendMessageDto, sender: string) {
     if (once && !isDirect(room)) {
       throw new BadRequestException(
-        'A picture to look at once can only be sent to one person',
+        'A one-time picture can only be sent in a chat with one person',
       );
     }
     if (
@@ -335,28 +340,43 @@ export class ChatService implements OnModuleInit {
 
   /** The same for everyone. What cannot be divided is spread over the first few. */
   private async billOf(
-    { room, billAmount, billCurrency, billPeople }: SendMessageDto,
+    dto: SendMessageDto,
     sender: string,
   ): Promise<Bill | undefined> {
+    const { room, billAmount, billCurrency, billPeople } = dto;
     if (!billAmount || !billCurrency || !billPeople) return undefined;
-    const members = await this.members.among(room, billPeople);
+    const payer = dto.billPaidBy ?? sender;
+    const members = await this.members.among(room, [
+      ...billPeople,
+      ...(payer ? [payer] : []),
+    ]);
     const there = new Set(members.map((member) => member.username));
-    if (billPeople.some((name) => !there.has(name))) {
-      throw new BadRequestException('Someone on the bill is not in this chat');
+    if (payer && !there.has(payer)) {
+      throw new BadRequestException(
+        'The person who paid is not in this chat any more',
+      );
     }
-    if (billPeople.every((name) => name === sender)) {
-      throw new BadRequestException('Choose who shares it with you');
+    if (billPeople.some((name) => !there.has(name))) {
+      throw new BadRequestException(
+        'Someone you chose is not in this chat any more',
+      );
+    }
+    // Someone has to owe something to someone else.
+    if (payer ? billPeople.every((n) => n === payer) : billPeople.length < 2) {
+      throw new BadRequestException('Choose who else shares the cost');
     }
     const each = Math.floor(billAmount / billPeople.length);
-    if (!each) throw new BadRequestException('This is too little to share');
+    if (!each)
+      throw new BadRequestException('The amount is too small to divide');
     const rest = billAmount % billPeople.length;
     return {
       amount: billAmount,
       currency: billCurrency,
+      payer,
       shares: billPeople.map((username, n) => ({
         username,
         amount: each + (n < rest ? 1 : 0),
-        paidAt: username === sender ? new Date() : undefined,
+        paidAt: username === payer ? new Date() : undefined,
       })),
     };
   }
@@ -589,7 +609,7 @@ export class ChatService implements OnModuleInit {
   }
 
   /**
-   * The picture of a message that can be looked at once. The other person may ask again for
+   * The one-time picture of a message. The other person may ask again for
    * a moment, in case it did not arrive.
    */
   async look(username: string, id: string): Promise<string> {
@@ -609,7 +629,9 @@ export class ChatService implements OnModuleInit {
     const found = first ?? (await this.messages.findById(_id));
     const since = found?.once?.openedAt?.getTime() ?? 0;
     if (!found?.image || now.getTime() - since > LOOK_MS) {
-      throw new BadRequestException('This picture was opened already');
+      throw new BadRequestException(
+        'You have already seen this one-time picture. It is deleted.',
+      );
     }
     if (first) await this.showChange(first, 'viewers');
     return found.image.id;
@@ -759,7 +781,7 @@ export class ChatService implements OnModuleInit {
     const message = await this.find(username, id);
     if (isDirect(message.room)) {
       throw new BadRequestException(
-        'Nobody runs this conversation. You can block this person instead',
+        'This chat has no admins. You can block this person instead',
       );
     }
     if (message.sender === username) {
@@ -1125,6 +1147,10 @@ export class ChatService implements OnModuleInit {
       { arrayFilters: [{ 'mine.username': username }] },
     );
     await this.messages.updateMany(
+      { 'bill.payer': username },
+      { $set: { 'bill.payer': NOBODY } },
+    );
+    await this.messages.updateMany(
       { contact: username },
       { $set: { contact: NOBODY } },
     );
@@ -1145,7 +1171,7 @@ export class ChatService implements OnModuleInit {
     alsoCleared = false,
   ): Promise<MessageDocument> {
     if (!this.changeLimit.allow(username)) {
-      throw tooFast('You are doing this too quickly. Wait a few seconds.');
+      throw tooFast('You are going too fast. Wait a few seconds.');
     }
     const message = await this.messages.findOne({
       _id: new Types.ObjectId(id),
@@ -1259,10 +1285,11 @@ function checkContent(content: string, dto: SendMessageDto) {
   if (dto.once && !dto.imageId) {
     throw new BadRequestException('Choose a picture');
   }
-  const { billAmount, billCurrency, billPeople } = dto;
+  const { billAmount, billCurrency, billPeople, billPaidBy } = dto;
   const parts = [billAmount, billCurrency, billPeople];
   const bill = parts.find((part) => part !== undefined);
-  if (bill !== undefined && parts.includes(undefined)) {
+  const isBill = bill !== undefined || billPaidBy !== undefined;
+  if (isBill && parts.includes(undefined)) {
     throw new BadRequestException(
       'A bill needs an amount, a currency and people',
     );
@@ -1291,7 +1318,9 @@ function checkContent(content: string, dto: SendMessageDto) {
       throw new BadRequestException(`${what} is sent on its own`);
     }
   } else if (dto.imageId && dto.fileId) {
-    throw new BadRequestException('Send the picture and the document apart');
+    throw new BadRequestException(
+      'Send the picture and the document in separate messages',
+    );
   } else if (!content && !dto.imageId && !dto.fileId) {
     throw new BadRequestException('Write a message or add a picture');
   }

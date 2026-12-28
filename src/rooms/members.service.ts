@@ -319,7 +319,7 @@ export class MembersService implements OnModuleInit {
       { $set: { role: 'admin' } },
     );
     if (!matchedCount) {
-      throw new ConflictException('This group has a new owner already');
+      throw new ConflictException('This group already has a new owner');
     }
     const done = await this.members.updateOne(
       { room, username },
@@ -544,7 +544,7 @@ export class MembersService implements OnModuleInit {
     }
     if (await this.bans.exists({ room, username })) {
       throw new ConflictException(
-        'They are not allowed back in. Allow them again in the group info first',
+        'This person is banned. First allow them again in the group settings',
       );
     }
     if (await this.direct.isBlocked(username, actor)) {

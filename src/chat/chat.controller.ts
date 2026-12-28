@@ -177,7 +177,7 @@ export class ChatController {
   @Header('Cache-Control', 'no-store')
   @Header('Content-Security-Policy', "default-src 'none'; sandbox")
   @ApiOperation({
-    summary: 'Look at a picture that can be looked at once',
+    summary: 'Open a one-time picture',
     description:
       'Works for a minute after the first time, in case it did not arrive.',
   })

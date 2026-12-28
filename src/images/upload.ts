@@ -60,7 +60,7 @@ export class UploadGuard implements CanActivate {
     );
     if (!done) {
       throw new HttpException(
-        'Many files are being sent right now. Please try again in a moment.',
+        'The app is busy right now. Please try again in a moment.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }

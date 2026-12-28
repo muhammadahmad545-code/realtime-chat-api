@@ -39,7 +39,7 @@ export interface Quote {
   hasCall: boolean;
   hasGame: boolean;
   hasBill: boolean;
-  /** It is a picture that can only be looked at once. */
+  /** It is a one-time picture. */
   once: boolean;
   /** The name of the document. */
   file: string | null;
@@ -92,6 +92,8 @@ export interface BillView {
   /** In hundredths. */
   amount: number;
   currency: string;
+  /** Who paid all of it. Null when nobody has. */
+  payer: PublicUser | null;
   shares: { user: PublicUser; amount: number; paid: boolean }[];
 }
 
@@ -117,7 +119,7 @@ export interface MessageView {
   call: { video: boolean; seconds: number; result: CallResult } | null;
   game: GameView | null;
   bill: BillView | null;
-  /** A picture to look at once. It is not in `image`, see POST /chat/messages/:id/open. */
+  /** A one-time picture. It is not in `image`, see POST /chat/messages/:id/open. */
   once: {
     opened: boolean;
     /** The connection may have failed: until then the other person can try again. */
@@ -161,6 +163,7 @@ export class MessageViews {
           sender,
           ...(contact ? [contact] : []),
           ...(game?.players ?? []),
+          ...(bill?.payer ? [bill.payer] : []),
           ...(bill?.shares.map(({ username }) => username) ?? []),
           ...(list?.items.flatMap(({ doneBy }) => doneBy ?? []) ?? []),
         ],
@@ -210,7 +213,7 @@ export class MessageViews {
             }
           : null,
         game: message.game ? stateOf(message.game, people) : null,
-        bill: message.bill ? sharesOf(message.bill, people) : null,
+        bill: message.bill ? billOf(message, message.bill, people) : null,
         once: message.once ? lookOf(message) : null,
         about: message.about
           ? { text: message.about.text, hasImage: message.about.hasImage }
@@ -284,20 +287,27 @@ const stateOf = (
   };
 };
 
-const sharesOf = (
-  { amount, currency, shares }: Bill,
+/** Who paid the whole bill, or empty when nobody has. */
+export const payerOf = (sender: string, { payer = sender }: Bill) => payer;
+
+const billOf = (
+  { sender }: Message,
+  bill: Bill,
   people: Map<string, PublicUser>,
 ): BillView => ({
-  amount,
-  currency,
-  shares: shares.map((share) => ({
+  amount: bill.amount,
+  currency: bill.currency,
+  payer: payerOf(sender, bill)
+    ? (people.get(payerOf(sender, bill)) ?? GONE)
+    : null,
+  shares: bill.shares.map((share) => ({
     user: people.get(share.username) ?? GONE,
     amount: share.amount,
     paid: !!share.paidAt,
   })),
 });
 
-/** Time to try again when a picture to look at once did not arrive. */
+/** Time to try again when a one-time picture did not arrive. */
 export const LOOK_MS = 60_000;
 function lookOf({ once, image }: Message) {
   const until = (once?.openedAt?.getTime() ?? 0) + LOOK_MS;

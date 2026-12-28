@@ -282,7 +282,7 @@ describe('events, reminders and notifications while the website is closed', () =
       await as(chat.ann, 'put', '/rooms/general/timer', { hours: 24 });
       const message = await say('Only today');
       const late = await remind(message._id, inMinutes(25 * 60)).expect(400);
-      expect(late.body.message).toContain('disappears before');
+      expect(late.body.message).toContain('will be deleted before');
       await remind(message._id, inMinutes(23 * 60)).expect(200);
     });
 

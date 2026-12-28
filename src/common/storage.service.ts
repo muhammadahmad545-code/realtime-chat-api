@@ -32,7 +32,7 @@ export class StorageService {
   }
 
   needRoomForText() {
-    return this.need(1000, 0.95, 'This chat is full right now');
+    return this.need(1000, 0.95, 'The app has no free space right now');
   }
 
   private async need(bytes: number, share: number, problem: string) {

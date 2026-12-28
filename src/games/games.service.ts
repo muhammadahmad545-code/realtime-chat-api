@@ -60,17 +60,19 @@ export class GamesService implements OnModuleInit {
     const side = sideOfMove(moves.length);
     if (game.end) throw new BadRequestException('This game is over');
     if (!guest && username === host) {
-      throw new BadRequestException('Someone else makes the first move');
+      throw new BadRequestException('The other player has to play first');
     }
     if (guest && username !== host && username !== guest) {
-      throw new BadRequestException('Two others are playing this game');
+      throw new BadRequestException(
+        'Two other people are already playing this game',
+      );
     }
     if (guest && game.players[side] !== username) {
       throw new BadRequestException('It is not your turn');
     }
     if (turn !== moves.length) throw changed();
     if (!isPossible(kind, moves, place)) {
-      throw new BadRequestException('This place is taken');
+      throw new BadRequestException('This square is already taken');
     }
     const board = boardAfter(kind, [...moves, place]);
     const won = winningLine(kind, board).length > 0;
@@ -122,7 +124,8 @@ export class GamesService implements OnModuleInit {
     );
     if (!now) throw changed();
     const view = await this.chat.showChange(now, 'viewers');
-    if (winner) await this.tell(now, username, 'You won, the other gave up');
+    if (winner)
+      await this.tell(now, username, 'You won. The other player gave up');
     return view;
   }
 
@@ -169,4 +172,6 @@ const stillOpen = ({ _id }: MessageDocument) => ({
 });
 
 const changed = () =>
-  new ConflictException('The game has changed in the meantime. Look again.');
+  new ConflictException(
+    'The other player was faster. Look at the board again.',
+  );

@@ -71,7 +71,7 @@ export class RemindersService implements OnModuleInit {
     }
     if (message.expiresAt && message.expiresAt <= at) {
       throw new BadRequestException(
-        'This message disappears before that time. Choose an earlier one',
+        'This message will be deleted before that time. Choose an earlier time',
       );
     }
     const others = await this.reminders.countDocuments({

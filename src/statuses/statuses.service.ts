@@ -109,7 +109,7 @@ export class StatusesService implements OnModuleInit {
     }
     if (!this.addLimit.allow(me)) {
       throw new HttpException(
-        'You are adding very many. Wait a minute.',
+        'You are adding too many. Wait a minute.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
@@ -317,4 +317,4 @@ const view = (
   };
 };
 
-const gone = () => new NotFoundException('This status is not there any more');
+const gone = () => new NotFoundException('This status is no longer available');
