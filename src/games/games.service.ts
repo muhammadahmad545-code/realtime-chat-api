@@ -7,7 +7,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Message, MessageDocument } from '../chat/chat.schemas';
-import { ChatService } from '../chat/chat.service';
+import { MessageStore } from '../chat/message-store';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { linkTo } from '../notifications/notifications.service';
@@ -27,7 +27,7 @@ import {
 export class GamesService implements OnModuleInit {
   constructor(
     @InjectModel(Message.name) private readonly messages: Model<Message>,
-    private readonly chat: ChatService,
+    private readonly store: MessageStore,
     private readonly members: MembersService,
     private readonly users: UsersService,
     private readonly live: LiveService,
@@ -48,7 +48,7 @@ export class GamesService implements OnModuleInit {
         { $set: { 'game.end': 'stopped' } },
         { returnDocument: 'after' },
       );
-      if (now) await this.chat.showChange(now, 'viewers');
+      if (now) await this.store.showChange(now, 'viewers');
     }
   }
 
@@ -95,7 +95,7 @@ export class GamesService implements OnModuleInit {
       { returnDocument: 'after' },
     );
     if (!now) throw changed();
-    const view = await this.chat.showChange(now, 'viewers');
+    const view = await this.store.showChange(now, 'viewers');
     const text = won
       ? 'You lost. Play again?'
       : end
@@ -127,7 +127,7 @@ export class GamesService implements OnModuleInit {
       { returnDocument: 'after' },
     );
     if (!now) throw changed();
-    const view = await this.chat.showChange(now, 'viewers');
+    const view = await this.store.showChange(now, 'viewers');
     if (winner)
       await this.tell(now, username, 'You won. The other player gave up');
     return view;
@@ -157,7 +157,7 @@ export class GamesService implements OnModuleInit {
   }
 
   private async find(username: string, id: string) {
-    const message = await this.chat.find(username, id);
+    const message = await this.store.find(username, id);
     if (!message.game) {
       throw new BadRequestException('This message is not a game');
     }

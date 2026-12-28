@@ -1,7 +1,5 @@
 import {
   BadRequestException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
   OnModuleInit,
@@ -107,12 +105,7 @@ export class StatusesService implements OnModuleInit {
     if (!text && !imageId) {
       throw new BadRequestException('Write something or add a picture');
     }
-    if (!this.addLimit.allow(me)) {
-      throw new HttpException(
-        'You are adding too many. Wait a minute.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    this.addLimit.check(me, 'You are adding too many. Wait a minute.');
     const now = await this.statuses.countDocuments({
       username: me,
       ...current(),

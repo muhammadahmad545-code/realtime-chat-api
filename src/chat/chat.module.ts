@@ -59,7 +59,12 @@ import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
 import { Message, MessageSchema } from './chat.schemas';
 import { ChatService } from './chat.service';
+import { MessageNews } from './message-news';
+import { MessageStore } from './message-store';
 import { MessageViews } from './message-views';
+import { ReadingService } from './reading.service';
+import { RemovalService } from './removal.service';
+import { ReportsService } from '../rooms/reports.service';
 
 @Module({
   imports: [
@@ -101,6 +106,11 @@ import { MessageViews } from './message-views';
   ],
   providers: [
     MessageViews,
+    MessageStore,
+    MessageNews,
+    ReadingService,
+    RemovalService,
+    ReportsService,
     DirectService,
     MembersService,
     RoomsService,

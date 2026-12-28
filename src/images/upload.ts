@@ -2,8 +2,6 @@ import {
   applyDecorators,
   CanActivate,
   ExecutionContext,
-  HttpException,
-  HttpStatus,
   Injectable,
   UseGuards,
   UseInterceptors,
@@ -18,6 +16,7 @@ import {
 import { cutOffWhenStuck } from '../slow-requests';
 import { networkOf } from '../common/address';
 import { takeSoon } from '../common/slots';
+import { tooFast } from '../common/rate-limiter';
 
 /** Around the file: the names of the fields and the like. */
 const WRAPPING_BYTES = 10_000;
@@ -60,10 +59,7 @@ export class UploadGuard implements CanActivate {
       () => socket.destroyed,
     );
     if (!done) {
-      throw new HttpException(
-        'The app is busy right now. Please try again in a moment.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      throw tooFast('The app is busy right now. Please try again in a moment.');
     }
     cutOffWhenStuck(request);
     http.getResponse<Response>().once('close', done);

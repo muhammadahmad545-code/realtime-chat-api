@@ -2,8 +2,6 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
   OnModuleInit,
@@ -38,6 +36,7 @@ import {
   Room,
   titleOf,
 } from './rooms.schemas';
+import { Message } from '../chat/chat.schemas';
 
 /** The same answer for a missing and a private room, so private rooms stay hidden. */
 export const NO_ROOM = 'This group does not exist, or it is private';
@@ -51,15 +50,6 @@ export interface MemberView {
   mutedUntil: string | null;
   online: boolean;
 }
-
-/** Someone reported for their own message only sees it when nobody else is there to help. */
-export const mayHandle = (
-  username: string,
-  report: { author: string; from: string },
-  staff: string[],
-) =>
-  username !== report.author ||
-  !staff.some((name) => name !== username && name !== report.from);
 
 export const mutedUntil = (member: Member) =>
   member.mutedUntil && member.mutedUntil.getTime() > Date.now()
@@ -158,6 +148,21 @@ export class MembersService implements OnModuleInit {
       );
     }
     return them;
+  }
+
+  /** Something of your own, or for admins of people with a lower role. */
+  async needOwnOrRankOver(
+    message: Pick<Message, 'room' | 'sender'>,
+    me: string,
+  ) {
+    if (message.sender === me) return;
+    await this.needRankOver(message.room, me, message.sender);
+  }
+
+  /** What admins decide in a group, and either person in a chat between two. */
+  async needToDecide(room: string, username: string) {
+    if (isDirect(room)) await this.needVoice(room, username);
+    else await this.need(room, username, 'admin');
   }
 
   // ---- Coming and going ----
@@ -536,12 +541,10 @@ export class MembersService implements OnModuleInit {
       visibility: 'private',
     });
     await this.need(room, actor, isPrivate ? 'admin' : 'member');
-    if (!this.inviteLimit.allow(actor)) {
-      throw new HttpException(
-        'You are sending many invitations. Wait a few minutes.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    this.inviteLimit.check(
+      actor,
+      'You are sending many invitations. Wait a few minutes.',
+    );
     username = (await this.users.byUsername(username)).username;
     if (await this.members.exists({ room, username })) {
       throw new ConflictException('They are already in this group');
@@ -602,12 +605,12 @@ export class MembersService implements OnModuleInit {
     return staff.map((member) => member.username);
   }
 
-  /** Takes someone out, in the database first and then on all their devices. */
   /** Something to do when someone is not in a group any more. */
   whenGone(act: (room: string, username: string) => Promise<void>) {
     this.onGone.push(act);
   }
 
+  /** Takes someone out, in the database first and then on all their devices. */
   async remove(
     room: string,
     username: string,

@@ -1,8 +1,6 @@
 import {
   BadRequestException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,7 +10,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
 import { Model } from 'mongoose';
-import { RateLimiter } from '../common/rate-limiter';
+import { RateLimiter, tooFast } from '../common/rate-limiter';
 import { StorageService } from '../common/storage.service';
 import { User } from '../users/user.schema';
 import { ImagePart, PART_BYTES } from './image-part.schema';
@@ -29,6 +27,7 @@ export const MAX_DOCUMENT_BYTES = 10 * MB;
 export const MAX_BYTES_PER_DAY = 40 * 1024 * 1024;
 /** On the first day, so that making many accounts does not help much either. */
 export const MAX_BYTES_FIRST_DAY = 20 * 1024 * 1024;
+const UPLOADING_TOO_FAST = 'You are sending files very quickly. Wait a moment.';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
 const CLEAN_EVERY_MS = 60 * 60 * 1000;
@@ -81,7 +80,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
 
   /** Throws when someone has sent too many files in a short time. */
   mayUpload(owner: string) {
-    if (this.uploads.isFull(owner)) throw tooFast();
+    if (this.uploads.isFull(owner)) throw tooFast(UPLOADING_TOO_FAST);
   }
 
   /** Throws when the file is not a picture we accept. */
@@ -169,7 +168,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async maySave(owner: string, size: number) {
-    if (!this.uploads.allow(owner)) throw tooFast();
+    this.uploads.check(owner, UPLOADING_TOO_FAST);
     const [used, isNew] = await Promise.all([
       this.usedToday(owner),
       this.users.exists({
@@ -272,9 +271,3 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
     return sum?.bytes ?? 0;
   }
 }
-
-const tooFast = () =>
-  new HttpException(
-    'You are sending files very quickly. Wait a moment.',
-    HttpStatus.TOO_MANY_REQUESTS,
-  );

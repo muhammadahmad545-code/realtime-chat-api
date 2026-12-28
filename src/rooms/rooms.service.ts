@@ -1,8 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
   OnApplicationBootstrap,
@@ -11,7 +9,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { randomInt } from 'crypto';
 import { Model, Types } from 'mongoose';
-import { filesIn, Message } from '../chat/chat.schemas';
+import { Message } from '../chat/chat.schemas';
 import { MessageView, MessageViews } from '../chat/message-views';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
@@ -22,15 +20,11 @@ import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SavedService } from '../saved/saved.service';
-import { StickersService } from '../stickers/stickers.service';
+import { RemovalService } from '../chat/removal.service';
+import { ReportsService } from './reports.service';
 import { UsersService } from '../users/users.service';
 import type { PublicUser } from '../users/users.service';
-import {
-  mayHandle,
-  MembersService,
-  mutedUntil,
-  NO_ROOM,
-} from './members.service';
+import { MembersService, mutedUntil, NO_ROOM } from './members.service';
 import { ChangeRoomDto, CreateRoomDto } from './rooms.dto';
 import {
   Ban,
@@ -148,7 +142,6 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
     @InjectModel(Ban.name) private readonly bans: Model<Ban>,
     @InjectModel(Mute.name) private readonly mutes: Model<Mute>,
-    @InjectModel(Report.name) private readonly reports: Model<Report>,
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     private readonly members: MembersService,
     private readonly direct: DirectService,
@@ -156,7 +149,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     private readonly views: MessageViews,
     private readonly notifications: NotificationsService,
     private readonly images: ImagesService,
-    private readonly stickers: StickersService,
+    private readonly removal: RemovalService,
+    private readonly reports: ReportsService,
     private readonly saved: SavedService,
     private readonly later: LaterService,
     private readonly reminders: RemindersService,
@@ -181,12 +175,10 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
         `You can own up to ${MAX_OWNED_ROOMS} groups. Delete one first`,
       );
     }
-    if (!this.createLimit.allow(username)) {
-      throw new HttpException(
-        'You are making many groups. Wait a few minutes.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    this.createLimit.check(
+      username,
+      'You are making many groups. Wait a few minutes.',
+    );
     const room = await this.save(dto);
     await this.members.welcome(
       await this.memberships.create({ ...owned, room: room.name }),
@@ -430,8 +422,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
 
   /** Only for messages from now on: nobody loses what was written before. */
   async setTimer(username: string, name: string, keepHours: number) {
-    if (isDirect(name)) await this.members.needVoice(name, username);
-    else await this.members.need(name, username, 'admin');
+    await this.members.needToDecide(name, username);
     await this.rooms.updateOne({ name }, { $set: { keepHours } });
     this.live.toMembers(name, 'room:update', { name, keepHours });
   }
@@ -453,43 +444,6 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     const { name } = await this.byInvite(username, code);
     await this.members.join(name, username, code);
     return { name };
-  }
-
-  /**
-   * What members reported. A report about yourself is only shown when nobody else could
-   * deal with it.
-   */
-  async reportsIn(username: string, name: string) {
-    await this.members.need(name, username, 'admin');
-    const [reports, staff] = await Promise.all([
-      this.reports.find({ room: name }).sort({ createdAt: -1 }).limit(50),
-      this.members.staffOf(name),
-    ]);
-    return reports
-      .filter((report) => mayHandle(username, report, staff))
-      .map((report) => ({
-        _id: report.id,
-        messageId: report.messageId.toString(),
-        from: report.from,
-        author: report.author,
-        text: report.text,
-        reason: report.reason,
-        createdAt: report.createdAt.toISOString(),
-      }));
-  }
-
-  async closeReport(username: string, name: string, id: string) {
-    await this.members.need(name, username, 'admin');
-    const staff = await this.members.staffOf(name);
-    const report = await this.reports.findOne({
-      _id: new Types.ObjectId(id),
-      room: name,
-    });
-    if (!report || !mayHandle(username, report, staff)) return;
-    await report.deleteOne();
-    staff
-      .filter((person) => mayHandle(person, report, staff))
-      .forEach((person) => this.live.toUser(person, 'reports', { name }));
   }
 
   async remove(username: string, name: string) {
@@ -548,14 +502,11 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     ]);
     await this.messages.deleteMany({ room: name });
     await Promise.all([
-      this.images.remove([
-        ...filesIn(...files),
-        ...(room?.picture ? [room.picture] : []),
-      ]),
-      this.stickers.release(files.map((message) => message.sticker)),
+      this.removal.removeFiles(...files),
+      this.images.remove(room?.picture ? [room.picture] : []),
       this.bans.deleteMany({ room: name }),
       this.mutes.deleteMany({ room: name }),
-      this.reports.deleteMany({ room: name }),
+      this.reports.forgetRoom(name),
       this.notifications.forgetRoom(name),
       this.saved.forgetRoom(name),
       this.later.forgetRoom(name),

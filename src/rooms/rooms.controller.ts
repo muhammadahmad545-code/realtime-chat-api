@@ -21,7 +21,9 @@ import {
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
-import { ChatService } from '../chat/chat.service';
+import { ReadingService } from '../chat/reading.service';
+import { RemovalService } from '../chat/removal.service';
+import { ReportsService } from './reports.service';
 import { SearchMessagesDto, SharedDto } from '../chat/dto/chat.dto';
 import { SearchLimit } from '../common/rate-limiter';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -53,7 +55,9 @@ export class RoomsController {
   constructor(
     private readonly rooms: RoomsService,
     private readonly members: MembersService,
-    private readonly chat: ChatService,
+    private readonly reading: ReadingService,
+    private readonly removal: RemovalService,
+    private readonly reported: ReportsService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -147,7 +151,7 @@ export class RoomsController {
       'It leaves your list, and you no longer see what was written so far. Nothing changes for the others, and you stay in a group. It comes back with the next message.',
   })
   clear(@Me() me: string, @Param() { room }: RoomDto) {
-    return this.chat.clear(me, room);
+    return this.removal.clear(me, room);
   }
 
   @Post('rooms/:room/join')
@@ -181,14 +185,14 @@ export class RoomsController {
   @HttpCode(204)
   @ApiOperation({ summary: 'Mark everything in it as read' })
   read(@Me() me: string, @Param() { room }: RoomDto) {
-    return this.chat.readAll(me, room);
+    return this.reading.readAll(me, room);
   }
 
   @Post('rooms/:room/unread')
   @HttpCode(204)
   @ApiOperation({ summary: 'Mark it as unread, to come back to it' })
   unread(@Me() me: string, @Param() { room }: RoomDto) {
-    return this.chat.markUnread(me, room);
+    return this.reading.markUnread(me, room);
   }
 
   @Put('rooms/:room/timer')
@@ -284,7 +288,7 @@ export class RoomsController {
   @Get('rooms/:room/pins')
   @ApiOperation({ summary: 'Pinned messages' })
   pins(@Me() me: string, @Param() { room }: RoomDto) {
-    return this.chat.pins(me, room);
+    return this.reading.pins(me, room);
   }
 
   @Get('rooms/:room/search')
@@ -295,14 +299,14 @@ export class RoomsController {
     @Query() { q }: SearchMessagesDto,
   ) {
     this.searches.check(me);
-    return this.chat.search(me, room, q);
+    return this.reading.search(me, room, q);
   }
 
   @Get('search')
   @ApiOperation({ summary: 'Find messages by text in all your chats' })
   searchAll(@Me() me: string, @Query() { q }: SearchMessagesDto) {
     this.searches.check(me);
-    return this.chat.searchAll(me, q);
+    return this.reading.searchAll(me, q);
   }
 
   @Get('rooms/:room/shared')
@@ -315,19 +319,19 @@ export class RoomsController {
     @Query() { kind, before }: SharedDto,
   ) {
     this.searches.check(me);
-    return this.chat.shared(me, room, kind, before);
+    return this.reading.shared(me, room, kind, before);
   }
 
   @Get('rooms/:room/reports')
   @ApiOperation({ summary: 'Reported messages (admins)' })
   reports(@Me() me: string, @Param() { room }: RoomDto) {
-    return this.rooms.reportsIn(me, room);
+    return this.reported.reportsIn(me, room);
   }
 
   @Delete('rooms/:room/reports/:id')
   @HttpCode(204)
   @ApiOperation({ summary: 'Close a report (admins)' })
   closeReport(@Me() me: string, @Param() { room, id }: RoomReportDto) {
-    return this.rooms.closeReport(me, room, id);
+    return this.reported.closeReport(me, room, id);
   }
 }

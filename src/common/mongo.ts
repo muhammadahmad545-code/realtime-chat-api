@@ -14,6 +14,28 @@ export function containsText(text: string): RegExp {
   return new RegExp(plain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 }
 
+/**
+ * An update that replaces what one person has in a list. In one step, so that two quick
+ * clicks can never leave two answers.
+ */
+export const replaceMine = (list: string, username: string, mine: object[]) => [
+  {
+    $set: {
+      [list]: {
+        $concatArrays: [
+          {
+            $filter: {
+              input: `$${list}`,
+              cond: { $ne: ['$$this.username', { $literal: username }] },
+            },
+          },
+          { $literal: mine },
+        ],
+      },
+    },
+  },
+];
+
 /** Says what to do when a search was stopped because it took too long. */
 export async function searching<T>(search: PromiseLike<T>): Promise<T> {
   try {

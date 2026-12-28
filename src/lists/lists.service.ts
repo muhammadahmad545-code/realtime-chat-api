@@ -2,7 +2,8 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Message, MessageDocument } from '../chat/chat.schemas';
-import { ChatService, newItem } from '../chat/chat.service';
+import { newItem } from '../chat/message-content';
+import { MessageStore } from '../chat/message-store';
 import { MAX_LIST_ITEMS } from '../chat/dto/chat.dto';
 import { MembersService } from '../rooms/members.service';
 
@@ -11,7 +12,7 @@ import { MembersService } from '../rooms/members.service';
 export class ListsService {
   constructor(
     @InjectModel(Message.name) private readonly messages: Model<Message>,
-    private readonly chat: ChatService,
+    private readonly store: MessageStore,
     private readonly members: MembersService,
   ) {}
 
@@ -47,7 +48,7 @@ export class ListsService {
         `A checklist can have up to ${MAX_LIST_ITEMS} things on it`,
       );
     }
-    return this.chat.showChange(changed, 'viewers');
+    return this.store.showChange(changed, 'viewers');
   }
 
   /** What you added yourself, or anything on a list that you made. */
@@ -55,8 +56,8 @@ export class ListsService {
     const message = await this.find(username, id);
     await this.members.needVoice(message.room, username);
     const { by } = needItem(message, item);
-    if (by !== username && message.sender !== username) {
-      await this.members.needRankOver(message.room, username, message.sender);
+    if (by !== username) {
+      await this.members.needOwnOrRankOver(message, username);
     }
     return this.change(message, { $pull: { 'list.items': { id: item } } });
   }
@@ -72,11 +73,11 @@ export class ListsService {
       { returnDocument: 'after', ...(arrayFilters && { arrayFilters }) },
     );
     if (!changed) throw new BadRequestException('This checklist was deleted');
-    return this.chat.showChange(changed, 'viewers');
+    return this.store.showChange(changed, 'viewers');
   }
 
   private async find(username: string, id: string) {
-    const message = await this.chat.find(username, id);
+    const message = await this.store.find(username, id);
     if (!message.list) {
       throw new BadRequestException('This message is not a checklist');
     }

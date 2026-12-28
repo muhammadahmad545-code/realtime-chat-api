@@ -24,7 +24,8 @@ import { ConfirmDto } from '../auth/auth.dto';
 import { AuthGuard, CurrentUser, Me } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
 import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
-import { ChatService } from '../chat/chat.service';
+import { RemovalService } from '../chat/removal.service';
+import { ReportsService } from '../rooms/reports.service';
 import { SearchLimit } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
 import { CallsService } from '../calls/calls.service';
@@ -52,7 +53,8 @@ export class AccountController {
     private readonly auth: AuthService,
     private readonly rooms: RoomsService,
     private readonly members: MembersService,
-    private readonly chat: ChatService,
+    private readonly removal: RemovalService,
+    private readonly reports: ReportsService,
     private readonly notifications: NotificationsService,
     private readonly live: LiveService,
     private readonly direct: DirectService,
@@ -202,7 +204,8 @@ export class AccountController {
     await this.later.forgetPerson(username);
     const rooms = await this.members.roomsOf(username);
     await this.rooms.forgetPerson(username);
-    await this.chat.forgetPerson(username);
+    await this.removal.forgetPerson(username);
+    await this.reports.forgetPerson(username);
     // Their name was in many messages, votes and bills.
     for (const { room } of rooms) {
       this.live.toMembers(room, 'messages:changed', { room });

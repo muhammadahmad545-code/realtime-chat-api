@@ -1,10 +1,10 @@
 import {
   BeforeApplicationShutdown,
   HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   UnauthorizedException,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { Type } from '@nestjs/common';
 import {
@@ -30,6 +30,7 @@ import { MembersService } from '../rooms/members.service';
 import { RoomDto } from '../rooms/rooms.dto';
 import { UsersService } from '../users/users.service';
 import { ChatService } from './chat.service';
+import { ReadingService } from './reading.service';
 import {
   SwitchDto,
   OpenRoomDto,
@@ -64,6 +65,7 @@ export class ChatGateway
   constructor(
     private readonly auth: AuthService,
     private readonly chat: ChatService,
+    private readonly reading: ReadingService,
     private readonly members: MembersService,
     private readonly direct: DirectService,
     private readonly live: LiveService,
@@ -171,7 +173,7 @@ export class ChatGateway
       }
       return {
         online: socket.data.hidesOnline ? [] : this.live.presence.in(room),
-        readers: await this.chat.readersOf(room, username),
+        readers: await this.reading.readersOf(room, username),
       };
     });
   }
@@ -226,7 +228,7 @@ export class ChatGateway
   seen(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
     return this.handle(socket, SeenDto, body, async ({ room, messageId }) => {
       this.mustBeOpen(socket, room);
-      await this.chat.markSeen(socket.data.username, room, messageId);
+      await this.reading.markSeen(socket.data.username, room, messageId);
       return {};
     });
   }
@@ -283,7 +285,7 @@ export class ChatGateway
 
   private mustBeOpen(socket: ChatSocket, room: string) {
     if (!socket.data.open.has(room)) {
-      throw new HttpException('Join the group first', HttpStatus.FORBIDDEN);
+      throw new ForbiddenException('Join the group first');
     }
   }
 

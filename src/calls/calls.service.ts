@@ -1,8 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
-  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -84,12 +82,7 @@ export class CallsService implements OnModuleDestroy {
     await this.members.needVoice(room, me);
     const other = await this.direct.otherIn(room, me);
     if (other === me) throw new BadRequestException('You cannot call yourself');
-    if (!this.startLimit.allow(me)) {
-      throw new HttpException(
-        'You are calling very often. Wait a minute.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    this.startLimit.check(me, 'You are calling very often. Wait a minute.');
     const [people, hiding] = await Promise.all([
       this.users.publicOf([me, other]),
       this.users.hiding('online', [me, other]),

@@ -1,5 +1,8 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
+export const tooFast = (problem: string) =>
+  new HttpException(problem, HttpStatus.TOO_MANY_REQUESTS);
+
 /** Allows `limit` actions per key in each time window. */
 export class RateLimiter {
   private readonly windows = new Map<string, { ends: number; used: number }>();
@@ -19,6 +22,11 @@ export class RateLimiter {
     }
     window.used += 1;
     return window.used <= this.limit;
+  }
+
+  /** Counts one action, and refuses it with this text when it is one too many. */
+  check(key: string, problem: string) {
+    if (!this.allow(key)) throw tooFast(problem);
   }
 
   /** One action was fine after all, and does not count. */
@@ -48,10 +56,6 @@ export class SearchLimit extends RateLimiter {
   }
 
   check(username: string) {
-    if (this.allow(username)) return;
-    throw new HttpException(
-      'You are searching very quickly. Wait a moment.',
-      HttpStatus.TOO_MANY_REQUESTS,
-    );
+    super.check(username, 'You are searching very quickly. Wait a moment.');
   }
 }

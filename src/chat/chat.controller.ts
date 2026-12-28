@@ -30,7 +30,10 @@ import { ImagesService, MAX_DOCUMENT_BYTES } from '../images/images.service';
 import { sendFile } from '../images/send-file';
 import { FileUpload } from '../images/upload';
 import { ReportDto, RoomDto } from '../rooms/rooms.dto';
+import { ReportsService } from '../rooms/reports.service';
 import { ChatService } from './chat.service';
+import { ReadingService } from './reading.service';
+import { RemovalService } from './removal.service';
 import {
   EditMessageDto,
   ForwardDto,
@@ -66,6 +69,9 @@ export function needFile(
 export class ChatController {
   constructor(
     private readonly chat: ChatService,
+    private readonly reading: ReadingService,
+    private readonly removal: RemovalService,
+    private readonly reports: ReportsService,
     private readonly images: ImagesService,
   ) {}
 
@@ -143,7 +149,7 @@ export class ChatController {
     @Param() { room }: RoomDto,
     @Query() page: HistoryDto,
   ) {
-    return this.chat.history(me, room, page);
+    return this.reading.history(me, room, page);
   }
 
   @Patch('messages/:id')
@@ -159,7 +165,7 @@ export class ChatController {
   @Delete('messages/:id')
   @ApiOperation({ summary: 'Delete your message, or as an admin any other' })
   remove(@Me() me: string, @Param() { id }: MessageIdDto) {
-    return this.chat.remove(me, id);
+    return this.removal.remove(me, id);
   }
 
   @Post('messages/:id/hide')
@@ -169,7 +175,7 @@ export class ChatController {
     description: 'What both people of a direct conversation deleted is erased.',
   })
   hide(@Me() me: string, @Param() { id }: MessageIdDto) {
-    return this.chat.hide(me, id);
+    return this.removal.hide(me, id);
   }
 
   @Post('messages/:id/open')
@@ -247,6 +253,6 @@ export class ChatController {
     @Param() { id }: MessageIdDto,
     @Body() { reason }: ReportDto,
   ) {
-    return this.chat.report(me, id, reason);
+    return this.reports.report(me, id, reason);
   }
 }

@@ -2,8 +2,6 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Inject,
   Injectable,
   OnModuleInit,
@@ -16,7 +14,7 @@ import { randomUUID } from 'crypto';
 import type { Request } from 'express';
 import { Model } from 'mongoose';
 import { hiddenNetwork } from '../common/address';
-import { RateLimiter } from '../common/rate-limiter';
+import { RateLimiter, tooFast } from '../common/rate-limiter';
 import { StorageService } from '../common/storage.service';
 import { UsageService } from '../common/usage.service';
 import { APP_CONFIG, AppConfig } from '../config';
@@ -108,9 +106,8 @@ export class AuthService implements OnModuleInit {
     const madeFrom = hiddenNetwork(from, this.config.jwtSecret);
     const today = `accounts network ${madeFrom}`;
     if (!(await this.usage.spend(today, 1, this.config.authAttempts))) {
-      throw new HttpException(
+      throw tooFast(
         'Too many new accounts from your network today. Please try again tomorrow.',
-        HttpStatus.TOO_MANY_REQUESTS,
       );
     }
     const recoveryCode = newRecoveryCode();
@@ -345,11 +342,7 @@ export class AuthService implements OnModuleInit {
    * past the limit. A right one is given back.
    */
   private mayTry(limit: RateLimiter, key: string) {
-    if (limit.allow(key)) return;
-    throw new HttpException(
-      'Too many tries. Please wait a few minutes.',
-      HttpStatus.TOO_MANY_REQUESTS,
-    );
+    limit.check(key, 'Too many tries. Please wait a few minutes.');
   }
 
   private async signIn(

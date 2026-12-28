@@ -1,6 +1,6 @@
 import { weakness } from '../src/auth/passwords';
 import { deviceName } from '../src/auth/session.schema';
-import { namesIn } from '../src/chat/chat.service';
+import { namesIn } from '../src/chat/message-content';
 import { RateLimiter } from '../src/common/rate-limiter';
 import { loadConfig } from '../src/config';
 import { detectImageType } from '../src/images/image-type';

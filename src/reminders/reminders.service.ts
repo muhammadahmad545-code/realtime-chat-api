@@ -2,19 +2,17 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
-  NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { Message, shortText } from '../chat/chat.schemas';
-import { MessageViews } from '../chat/message-views';
+import { shortText } from '../chat/chat.schemas';
+import { messageGone, MessageStore } from '../chat/message-store';
 import { inFuture } from '../common/time';
-import { DirectService } from '../direct/direct.service';
 import type { WhichMessages } from '../common/mongo';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { Member, stillHas } from '../rooms/rooms.schemas';
+import { Member } from '../rooms/rooms.schemas';
 import { Reminder } from './reminder.schema';
 
 const MAX_REMINDERS = 50;
@@ -25,10 +23,8 @@ const AT_ONCE = 100;
 export class RemindersService implements OnModuleInit {
   constructor(
     @InjectModel(Reminder.name) private readonly reminders: Model<Reminder>,
-    @InjectModel(Message.name) private readonly messages: Model<Message>,
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
-    private readonly views: MessageViews,
-    private readonly direct: DirectService,
+    private readonly store: MessageStore,
     private readonly notifications: NotificationsService,
     private readonly live: LiveService,
   ) {}
@@ -45,30 +41,22 @@ export class RemindersService implements OnModuleInit {
     ]);
     const mine = new Set(memberships.map((member) => member.room));
     const open = found.filter(({ room }) => mine.has(room));
-    const [messages, chat] = await Promise.all([
-      this.messages.find({ _id: { $in: open.map((r) => r.messageId) } }),
-      this.direct.chatsCalled(
-        open.map((r) => r.room),
-        username,
-      ),
-    ]);
-    const views = await this.views.present(messages);
-    const byId = new Map(views.map((view) => [view._id, view]));
-    return open.flatMap(({ messageId, room, at }) => {
-      const message = byId.get(messageId.toString());
-      if (!message || message.deleted) return [];
-      return { at: at.toISOString(), message, room: chat(room) };
+    const byId = await this.store.byId(
+      open.map((r) => r.messageId),
+      username,
+    );
+    return open.flatMap(({ messageId, at }) => {
+      const one = byId.get(messageId.toString());
+      return one ? { at: at.toISOString(), ...one } : [];
     });
   }
 
   /** A second reminder for the same message replaces the first. */
   async set(username: string, id: string, time: string) {
     const at = inFuture(time);
-    const messageId = new Types.ObjectId(id);
-    const message = await this.readable(username, messageId);
-    if (!message) {
-      throw new NotFoundException('This message does not exist any more');
-    }
+    const message = await this.store.readable(username, id);
+    if (!message) throw messageGone();
+    const { _id: messageId } = message;
     if (message.expiresAt && message.expiresAt <= at) {
       throw new BadRequestException(
         'This message will be deleted before that time. Choose an earlier time',
@@ -114,7 +102,7 @@ export class RemindersService implements OnModuleInit {
           at,
         });
         const message =
-          deletedCount && (await this.readable(username, messageId));
+          deletedCount && (await this.store.readable(username, messageId));
         if (message) {
           const text = shortText(message);
           await this.notifications.add(
@@ -153,16 +141,5 @@ export class RemindersService implements OnModuleInit {
 
   async forgetPerson(username: string) {
     await this.reminders.deleteMany({ username });
-  }
-
-  /** The message, if this person may still see it. */
-  private async readable(username: string, _id: Types.ObjectId) {
-    const message = await this.messages.findOne({
-      _id,
-      deletedAt: { $exists: false },
-    });
-    const room = message?.room;
-    const member = room && (await this.memberships.findOne({ room, username }));
-    return member && stillHas(member, message) ? message : null;
   }
 }

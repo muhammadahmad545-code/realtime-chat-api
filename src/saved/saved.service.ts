@@ -1,17 +1,10 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-  OnModuleInit,
-} from '@nestjs/common';
+import { ConflictException, Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { Message } from '../chat/chat.schemas';
-import { MessageViews } from '../chat/message-views';
+import { messageGone, MessageStore } from '../chat/message-store';
 import type { WhichMessages } from '../common/mongo';
-import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
-import { Member, stillHas } from '../rooms/rooms.schemas';
+import { Member } from '../rooms/rooms.schemas';
 import { Saved } from './saved.schema';
 
 export const MAX_SAVED = 200;
@@ -21,10 +14,8 @@ export const MAX_SAVED = 200;
 export class SavedService implements OnModuleInit {
   constructor(
     @InjectModel(Saved.name) private readonly saved: Model<Saved>,
-    @InjectModel(Message.name) private readonly messages: Model<Message>,
     @InjectModel(Member.name) private readonly memberships: Model<Member>,
-    private readonly views: MessageViews,
-    private readonly direct: DirectService,
+    private readonly store: MessageStore,
     private readonly live: LiveService,
   ) {}
 
@@ -37,20 +28,11 @@ export class SavedService implements OnModuleInit {
     const open = await this.saved
       .find(await this.open(username))
       .sort({ _id: -1 });
-    const [messages, chat] = await Promise.all([
-      this.messages.find({ _id: { $in: open.map((s) => s.messageId) } }),
-      this.direct.chatsCalled(
-        open.map((s) => s.room),
-        username,
-      ),
-    ]);
-    const views = await this.views.present(messages);
-    const byId = new Map(views.map((view) => [view._id, view]));
-    return open.flatMap(({ messageId, room }) => {
-      const message = byId.get(messageId.toString());
-      if (!message || message.deleted) return [];
-      return { message, room: chat(room) };
-    });
+    const byId = await this.store.byId(
+      open.map((s) => s.messageId),
+      username,
+    );
+    return open.flatMap((s) => byId.get(s.messageId.toString()) ?? []);
   }
 
   async ids(username: string): Promise<string[]> {
@@ -65,16 +47,9 @@ export class SavedService implements OnModuleInit {
   }
 
   async add(username: string, id: string) {
-    const messageId = new Types.ObjectId(id);
-    const message = await this.messages.findOne({
-      _id: messageId,
-      deletedAt: { $exists: false },
-    });
-    const room = message?.room;
-    const member = room && (await this.memberships.findOne({ room, username }));
-    if (!member || !stillHas(member, message)) {
-      throw new NotFoundException('This message does not exist any more');
-    }
+    const message = await this.store.readable(username, id);
+    if (!message) throw messageGone();
+    const { _id: messageId, room } = message;
     const all = await this.saved.countDocuments(await this.open(username));
     if (all >= MAX_SAVED) {
       throw new ConflictException(

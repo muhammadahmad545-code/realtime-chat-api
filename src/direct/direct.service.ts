@@ -1,8 +1,6 @@
 import {
   BadRequestException,
   ForbiddenException,
-  HttpException,
-  HttpStatus,
   Injectable,
   NotFoundException,
   OnModuleInit,
@@ -71,12 +69,10 @@ export class DirectService implements OnModuleInit {
       return { name: known.name };
     }
     if (await this.isBlocked(username, me)) throw refused();
-    if (!this.startLimit.allow(me)) {
-      throw new HttpException(
-        'You are starting many conversations. Wait a few minutes.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    this.startLimit.check(
+      me,
+      'You are starting many conversations. Wait a few minutes.',
+    );
     const people = [...new Set([me, username])];
     const room = await this.create(pair, [me, username], people.length);
     // Also when both people start at the same moment, each of them is added once.

@@ -19,7 +19,7 @@ import {
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
-import { ChatService } from '../chat/chat.service';
+import { MessageStore } from '../chat/message-store';
 import { MessageIdDto } from '../chat/dto/chat.dto';
 import { StickersService } from './stickers.service';
 
@@ -30,7 +30,7 @@ import { StickersService } from './stickers.service';
 export class StickersController {
   constructor(
     private readonly stickers: StickersService,
-    private readonly chat: ChatService,
+    private readonly store: MessageStore,
   ) {}
 
   @Get()
@@ -52,7 +52,7 @@ export class StickersController {
   @HttpCode(204)
   @ApiOperation({ summary: 'Keep the sticker of this message' })
   async keep(@Me() me: string, @Param() { id }: MessageIdDto) {
-    const { sticker } = await this.chat.find(me, id);
+    const { sticker } = await this.store.find(me, id);
     if (!sticker) {
       throw new BadRequestException('This message is not a sticker');
     }
