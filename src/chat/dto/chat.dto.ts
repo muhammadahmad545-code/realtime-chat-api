@@ -141,11 +141,15 @@ export class SendMessageDto extends RoomDto {
   @Max(7 * 24 * 60)
   eventMinutes?: number;
 
-  @ApiProperty({ required: false, maxLength: 120 })
+  @ApiProperty({
+    required: false,
+    maxLength: 500,
+    description: 'An address or a link. Links from a map are often long.',
+  })
   @CanBeMissing()
   @OneLine()
   @IsString()
-  @MaxLength(120, { message: 'The place can be up to 120 characters' })
+  @MaxLength(500, { message: 'The place can be up to 500 characters' })
   eventPlace?: string;
 
   @ApiProperty({

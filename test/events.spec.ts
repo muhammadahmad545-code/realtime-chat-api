@@ -86,7 +86,9 @@ describe('events, reminders and notifications while the website is closed', () =
       await plan({ eventAt: 'tomorrow' }).expect(400);
       await plan({ eventAt: null }).expect(400);
       await plan({ eventAt: undefined }).expect(400);
-      await plan({ eventPlace: 'x'.repeat(121) }).expect(400);
+      await plan({ eventPlace: 'x'.repeat(501) }).expect(400);
+      // A link from a map.
+      await plan({ eventPlace: 'x'.repeat(500) }).expect(201);
       await plan({ pollOptions: ['a', 'b'] }).expect(400);
       const { body } = await plan({ eventPlace: undefined }).expect(201);
       expect(body.event.place).toBe('');
