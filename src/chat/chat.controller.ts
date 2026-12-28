@@ -4,12 +4,15 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   Patch,
   Post,
   Put,
   Query,
+  Req,
+  Res,
   UploadedFile,
   UseGuards,
 } from '@nestjs/common';
@@ -21,8 +24,10 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { ImagesService, MAX_DOCUMENT_BYTES } from '../images/images.service';
+import { sendFile } from '../images/send-file';
 import { FileUpload } from '../images/upload';
 import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
@@ -165,6 +170,25 @@ export class ChatController {
   })
   hide(@Me() me: string, @Param() { id }: MessageIdDto) {
     return this.chat.hide(me, id);
+  }
+
+  @Post('messages/:id/open')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Security-Policy', "default-src 'none'; sandbox")
+  @ApiOperation({
+    summary: 'Look at a picture that can be looked at once',
+    description:
+      'Works for a minute after the first time, in case it did not arrive.',
+  })
+  async open(
+    @Me() me: string,
+    @Param() { id }: MessageIdDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const picture = await this.chat.look(me, id);
+    return sendFile(this.images, picture, request, response, true);
   }
 
   @Post('messages/:id/reactions')

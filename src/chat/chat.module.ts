@@ -17,6 +17,10 @@ import { LaterController } from '../later/later.controller';
 import { Later, LaterSchema } from '../later/later.schema';
 import { LaterService } from '../later/later.service';
 import { CallsService } from '../calls/calls.service';
+import { BillsController } from '../bills/bills.controller';
+import { BillsService } from '../bills/bills.service';
+import { GamesController } from '../games/games.controller';
+import { GamesService } from '../games/games.service';
 import { ListsController } from '../lists/lists.controller';
 import { ListsService } from '../lists/lists.service';
 import { Status, StatusSchema } from '../statuses/status.schema';
@@ -91,6 +95,8 @@ import { MessageViews } from './message-views';
     PushController,
     StickersController,
     ListsController,
+    GamesController,
+    BillsController,
     StatusesController,
   ],
   providers: [
@@ -107,6 +113,8 @@ import { MessageViews } from './message-views';
     EventNews,
     EventsService,
     ListsService,
+    GamesService,
+    BillsService,
     StatusesService,
     CallsService,
     ClockService,

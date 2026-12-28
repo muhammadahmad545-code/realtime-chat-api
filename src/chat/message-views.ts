@@ -3,10 +3,19 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { GONE, NOBODY, PublicUser, UsersService } from '../users/users.service';
 import {
+  Board,
+  boardAfter,
+  GameKind,
+  sideOfMove,
+  winningLine,
+} from '../games/rules';
+import {
   Answer,
+  Bill,
   CallResult,
   ChatEvent,
   ChatList,
+  Game,
   Message,
   MessageDocument,
   Poll,
@@ -28,6 +37,10 @@ export interface Quote {
   hasLocation: boolean;
   hasContact: boolean;
   hasCall: boolean;
+  hasGame: boolean;
+  hasBill: boolean;
+  /** It is a picture that can only be looked at once. */
+  once: boolean;
   /** The name of the document. */
   file: string | null;
   deleted: boolean;
@@ -59,6 +72,29 @@ export interface ListView {
   }[];
 }
 
+export interface GameView {
+  kind: GameKind;
+  /** The one who asked for it, and the one who took it on. */
+  players: PublicUser[];
+  /** From the top left. Whose piece it is, by the place in `players`. */
+  board: Board;
+  /** How many moves there were. */
+  moves: number;
+  /** The place in `players` of whoever plays next. Null when it is over. */
+  turn: number | null;
+  end: 'won' | 'draw' | 'stopped' | null;
+  winner: string | null;
+  /** The fields that won. */
+  line: number[];
+}
+
+export interface BillView {
+  /** In hundredths. */
+  amount: number;
+  currency: string;
+  shares: { user: PublicUser; amount: number; paid: boolean }[];
+}
+
 export interface MessageView {
   _id: string;
   room: string;
@@ -79,6 +115,14 @@ export interface MessageView {
   contact: PublicUser | null;
   /** A call that is over. */
   call: { video: boolean; seconds: number; result: CallResult } | null;
+  game: GameView | null;
+  bill: BillView | null;
+  /** A picture to look at once. It is not in `image`, see POST /chat/messages/:id/open. */
+  once: {
+    opened: boolean;
+    /** The connection may have failed: until then the other person can try again. */
+    openUntil: string | null;
+  } | null;
   /** The status that this answers. */
   about: { text: string; hasImage: boolean } | null;
   forwarded: boolean;
@@ -112,11 +156,15 @@ export class MessageViews {
       : [];
     const quotes = new Map(quoted.map((message) => [message.id, message]));
     const people = await this.users.publicOf(
-      [...messages, ...quoted].flatMap(({ sender, contact, list }) => [
-        sender,
-        ...(contact ? [contact] : []),
-        ...(list?.items.flatMap(({ doneBy }) => doneBy ?? []) ?? []),
-      ]),
+      [...messages, ...quoted].flatMap(
+        ({ sender, contact, list, game, bill }) => [
+          sender,
+          ...(contact ? [contact] : []),
+          ...(game?.players ?? []),
+          ...(bill?.shares.map(({ username }) => username) ?? []),
+          ...(list?.items.flatMap(({ doneBy }) => doneBy ?? []) ?? []),
+        ],
+      ),
     );
 
     return messages.map((message) => {
@@ -128,13 +176,14 @@ export class MessageViews {
         name: nameOf(message.sender, people),
         avatar: people.get(message.sender)?.avatar ?? null,
         content: message.content,
-        image: message.image
-          ? {
-              id: message.image.id,
-              width: message.image.width,
-              height: message.image.height,
-            }
-          : null,
+        image:
+          message.image && !message.once
+            ? {
+                id: message.image.id,
+                width: message.image.width,
+                height: message.image.height,
+              }
+            : null,
         voice: message.voice
           ? { id: message.voice.id, seconds: message.voice.seconds }
           : null,
@@ -160,6 +209,9 @@ export class MessageViews {
               result: message.call.result,
             }
           : null,
+        game: message.game ? stateOf(message.game, people) : null,
+        bill: message.bill ? sharesOf(message.bill, people) : null,
+        once: message.once ? lookOf(message) : null,
         about: message.about
           ? { text: message.about.text, hasImage: message.about.hasImage }
           : null,
@@ -170,7 +222,7 @@ export class MessageViews {
               sender: quote.sender,
               name: nameOf(quote.sender, people),
               content: quote.content.slice(0, QUOTE_LENGTH),
-              hasImage: !!quote.image,
+              hasImage: !!quote.image && !quote.once,
               hasVoice: !!quote.voice,
               hasPoll: !!quote.poll,
               hasEvent: !!quote.event,
@@ -179,6 +231,9 @@ export class MessageViews {
               hasLocation: !!quote.location,
               hasContact: !!quote.contact,
               hasCall: !!quote.call,
+              hasGame: !!quote.game,
+              hasBill: !!quote.bill,
+              once: !!quote.once,
               file: quote.file?.name ?? null,
               deleted: !!quote.deletedAt,
             }
@@ -211,6 +266,47 @@ const withNames = (
     done: doneBy ? { username: doneBy, name: nameOf(doneBy, people) } : null,
   })),
 });
+
+const stateOf = (
+  { kind, players, moves, end, winner }: Game,
+  people: Map<string, PublicUser>,
+): GameView => {
+  const board = boardAfter(kind, moves);
+  return {
+    kind,
+    players: players.map((name) => people.get(name) ?? GONE),
+    board,
+    moves: moves.length,
+    turn: end ? null : sideOfMove(moves.length),
+    end: end ?? null,
+    winner: winner ?? null,
+    line: end === 'won' ? winningLine(kind, board) : [],
+  };
+};
+
+const sharesOf = (
+  { amount, currency, shares }: Bill,
+  people: Map<string, PublicUser>,
+): BillView => ({
+  amount,
+  currency,
+  shares: shares.map((share) => ({
+    user: people.get(share.username) ?? GONE,
+    amount: share.amount,
+    paid: !!share.paidAt,
+  })),
+});
+
+/** Time to try again when a picture to look at once did not arrive. */
+export const LOOK_MS = 60_000;
+function lookOf({ once, image }: Message) {
+  const until = (once?.openedAt?.getTime() ?? 0) + LOOK_MS;
+  return {
+    opened: !!once?.opened,
+    openUntil:
+      image && until > Date.now() ? new Date(until).toISOString() : null,
+  };
+}
 
 const count = ({ options, votes, multiple, closedAt }: Poll): PollView => ({
   options: options.map((text, option) => ({

@@ -9,7 +9,7 @@ import { randomInt } from 'crypto';
 import { Model } from 'mongoose';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { IGNORE_CASE, User, UserDocument } from './user.schema';
-import { ProfileDto } from './users.dto';
+import { PrivacyDto, ProfileDto } from './users.dto';
 
 /**
  * Nobody gets these names. In a message, @everyone means everybody in the
@@ -60,6 +60,11 @@ export const toProfile = (user: UserDocument): Profile => ({
   ...toPublicUser(user),
   bio: user.bio ?? '',
   since: user.createdAt.toISOString(),
+});
+
+export const privacyOf = (user: UserDocument) => ({
+  showOnline: !user.hidesOnline,
+  showReading: !user.hidesReading,
 });
 
 @Injectable()
@@ -125,7 +130,7 @@ export class UsersService implements OnModuleInit {
     return this.users
       .findOne({ username })
       .collation(IGNORE_CASE)
-      .select('+password +recovery');
+      .select('+password +recovery +twoStep +twoStepNew');
   }
 
   async search(text: string): Promise<PublicUser[]> {
@@ -169,11 +174,91 @@ export class UsersService implements OnModuleInit {
     return user!;
   }
 
+  /** Null takes one away. */
   async setSecrets(
     id: string,
-    secrets: { password?: string; recovery?: string },
+    secrets: {
+      password?: string;
+      recovery?: string;
+      twoStep?: string | null;
+      twoStepNew?: string | null;
+      twoStepUsed?: number | null;
+    },
   ) {
-    await this.users.updateOne({ _id: id }, { $set: secrets });
+    const all = Object.entries(secrets);
+    const gone = all.filter(([, value]) => value === null);
+    await this.users.updateOne(
+      { _id: id },
+      {
+        $set: Object.fromEntries(all.filter(([, value]) => value !== null)),
+        ...(gone.length && {
+          $unset: Object.fromEntries(gone.map(([name]) => [name, 1])),
+        }),
+      },
+    );
+  }
+
+  /** False when this code, or a newer one, was used before. */
+  async useStep(id: string, step: number): Promise<boolean> {
+    const { modifiedCount } = await this.users.updateOne(
+      {
+        _id: id,
+        $or: [
+          { twoStepUsed: { $lt: step } },
+          { twoStepUsed: { $exists: false } },
+        ],
+      },
+      { $set: { twoStepUsed: step } },
+    );
+    return modifiedCount === 1;
+  }
+
+  async usesTwoSteps(id: string): Promise<boolean> {
+    return !!(await this.users.exists({ _id: id, twoStep: { $exists: true } }));
+  }
+
+  // ---- What others see ----
+
+  /** Those among these people who do not show when they are here, or what they read. */
+  async hiding(what: 'online' | 'reading', usernames: string[]) {
+    const field = what === 'online' ? 'hidesOnline' : 'hidesReading';
+    const found = await this.users
+      .find({ username: { $in: usernames }, [field]: true })
+      .select('username');
+    return new Set(found.map((user) => user.username));
+  }
+
+  async hides(what: 'online' | 'reading', username: string): Promise<boolean> {
+    return (await this.hiding(what, [username])).size > 0;
+  }
+
+  async setPrivacy(id: string, { showOnline, showReading }: PrivacyDto) {
+    const user = await this.users.findByIdAndUpdate(
+      id,
+      {
+        ...(showOnline !== undefined && { hidesOnline: !showOnline }),
+        ...(showReading !== undefined && { hidesReading: !showReading }),
+        ...(showOnline === false && { $unset: { lastSeenAt: 1 } }),
+      },
+      { returnDocument: 'after' },
+    );
+    return privacyOf(user!);
+  }
+
+  /** When a page of theirs is opened, and when the last one is closed. */
+  async wasHere(username: string) {
+    await this.users.updateOne(
+      { username, hidesOnline: { $ne: true } },
+      { $set: { lastSeenAt: new Date() } },
+    );
+  }
+
+  /** When someone was here last, for someone who shows it as well. */
+  async lastSeen(username: string, viewer: string): Promise<string | null> {
+    const hiding = await this.hiding('online', [username, viewer]);
+    if (hiding.size) return null;
+    const user = await this.users.findOne({ username });
+    return user?.lastSeenAt?.toISOString() ?? null;
   }
 
   /** Changes or removes the picture. Returns the id of the old one. */

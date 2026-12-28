@@ -53,6 +53,7 @@ export class ClockService
     for (const job of [
       () => this.later.sendDue(),
       () => this.chat.removeExpired(),
+      () => this.chat.removeOpened(),
       () => this.statuses.removeExpired(),
       () => this.reminders.remindDue(),
       () => this.events.remindDue(),

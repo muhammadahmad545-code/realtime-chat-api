@@ -1,5 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import { GAME_NAMES, GAMES } from '../games/rules';
+import type { GameKind } from '../games/rules';
 
 @Schema({ _id: false })
 export class MessageImage {
@@ -130,6 +132,62 @@ export class Location {
   lng: number;
 }
 
+/** The sender asked for it and is the first player. Who plays against them joins later. */
+@Schema({ _id: false })
+export class Game {
+  @Prop({ type: String, required: true, enum: GAMES })
+  kind: GameKind;
+
+  @Prop({ type: [String], required: true })
+  players: string[];
+
+  /** Fields or columns, one after the other: see rules.ts. */
+  @Prop({ type: [Number], default: [] })
+  moves: number[];
+
+  @Prop({ type: String })
+  end?: 'won' | 'draw' | 'stopped';
+
+  @Prop()
+  winner?: string;
+}
+
+@Schema({ _id: false })
+export class Share {
+  @Prop({ required: true })
+  username: string;
+
+  /** In hundredths, so that nothing is lost by rounding. */
+  @Prop({ required: true })
+  amount: number;
+
+  @Prop({ type: Date })
+  paidAt?: Date;
+}
+
+/** Something the sender paid for several people. What it was is the text of the message. */
+@Schema({ _id: false })
+export class Bill {
+  @Prop({ required: true })
+  amount: number;
+
+  @Prop({ required: true })
+  currency: string;
+
+  @Prop({ type: [SchemaFactory.createForClass(Share)], required: true })
+  shares: Share[];
+}
+
+/** The picture can be looked at one time. A little later it is really gone. */
+@Schema({ _id: false })
+export class Once {
+  @Prop({ default: false })
+  opened: boolean;
+
+  @Prop({ type: Date })
+  openedAt?: Date;
+}
+
 export type CallResult = 'answered' | 'declined' | 'missed';
 /** A call that is over. The sender is the person who called. */
 @Schema({ _id: false })
@@ -213,6 +271,15 @@ export class Message {
   @Prop({ type: SchemaFactory.createForClass(AboutStatus) })
   about?: AboutStatus;
 
+  @Prop({ type: SchemaFactory.createForClass(Game) })
+  game?: Game;
+
+  @Prop({ type: SchemaFactory.createForClass(Bill) })
+  bill?: Bill;
+
+  @Prop({ type: SchemaFactory.createForClass(Once) })
+  once?: Once;
+
   /** Passed on from another chat. It does not say from where or whom. */
   @Prop()
   forwarded?: boolean;
@@ -278,6 +345,9 @@ MessageSchema.index(
   { partialFilterExpression: { pinnedAt: { $exists: true } } },
 );
 
+MessageSchema.index({ 'once.openedAt': 1 }, { sparse: true });
+MessageSchema.index({ 'bill.shares.username': 1 }, { sparse: true });
+
 // To know whether a sticker is still needed.
 MessageSchema.index({ sticker: 1 }, { sparse: true });
 
@@ -288,6 +358,9 @@ type Told = Pick<Message, 'content'> & {
   location?: object | null;
   contact?: string | object | null;
   call?: { video: boolean; result: CallResult } | null;
+  game?: { kind: GameKind } | null;
+  bill?: object | null;
+  once?: object | null;
 };
 
 /** What a message without a text is. */
@@ -296,13 +369,16 @@ const whatItIs = (message: Told) => {
   if (message.sticker) return 'a sticker';
   if (message.location) return 'a location';
   if (message.contact) return 'a contact';
+  if (message.game) return 'a game';
+  if (message.once) return 'a picture to look at once';
   return 'a picture';
 };
 
 /** What a message says in lists and notifications. */
 export const shortText = (message: Told) => {
-  const { content, call } = message;
-  if (content) return content;
+  const { content, call, game } = message;
+  if (content) return message.bill ? `Bill: ${content}` : content;
+  if (game) return `Wants to play ${GAME_NAMES[game.kind]}`;
   if (call) {
     const kind = call.video ? 'video call' : 'voice call';
     return call.result === 'answered'

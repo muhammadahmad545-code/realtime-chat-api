@@ -96,6 +96,11 @@ describe('messages', () => {
         Array.from({ length: 10 }, (_, i) => i),
       );
 
+      const all = (await get('/chat/long?limit=200')).body;
+      expect(all.messages).toHaveLength(60);
+      expect(all.hasMore).toBe(false);
+      await get('/chat/long?limit=201').expect(400);
+
       // Around one message, and on to the newest again.
       const target = first.messages[5]._id as string;
       const around = (await get(`/chat/long?around=${target}`)).body;

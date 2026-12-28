@@ -23,6 +23,7 @@ import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SavedService } from '../saved/saved.service';
 import { StickersService } from '../stickers/stickers.service';
+import { UsersService } from '../users/users.service';
 import type { PublicUser } from '../users/users.service';
 import {
   mayHandle,
@@ -149,6 +150,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     private readonly members: MembersService,
     private readonly direct: DirectService,
+    private readonly users: UsersService,
     private readonly views: MessageViews,
     private readonly notifications: NotificationsService,
     private readonly images: ImagesService,
@@ -223,7 +225,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       // Someone who only looked at an empty conversation is not given away.
       return !shown && (!isDirect(room.name) || !!room.lastMessageId);
     });
-    const [people, last] = await Promise.all([
+    const [blind, people, last] = await Promise.all([
+      this.users.hides('online', username),
       this.direct.peopleIn(rooms, username),
       this.lastIn(rooms, byRoom),
     ]);
@@ -238,7 +241,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
           ...toInfo(room, people.get(room.name)),
           ...yours(member),
           marked: !!member.markedUnread,
-          online: this.live.presence.count(room.name),
+          online: blind ? 0 : this.live.presence.count(room.name),
           lastMessage: lastByRoom.get(room.name) ?? null,
           ...(await this.unread(member, room.lastMessageId)),
         };
@@ -313,7 +316,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
   /** Public rooms, the most recently active first. */
   async discover(username: string, text = '') {
     const matches = containsText(text.replace(/^#/, ''));
-    const [order, mine] = await Promise.all([
+    const [order, mine, hidden] = await Promise.all([
       this.rooms.aggregate<{ _id: Types.ObjectId }>([
         {
           $match: {
@@ -334,6 +337,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
         { $limit: DISCOVER_LIMIT },
       ]),
       this.members.roomsOf(username),
+      this.users.hides('online', username),
     ]);
     const found = await this.rooms.find({ _id: { $in: order } });
     const byId = new Map(found.map((room) => [room.id, room]));
@@ -341,7 +345,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     const joined = new Set(mine.map((member) => member.room));
     return rooms.map((room) => ({
       ...toInfo(room),
-      online: this.live.presence.count(room.name),
+      online: hidden ? 0 : this.live.presence.count(room.name),
       joined: joined.has(room.name),
     }));
   }
@@ -351,15 +355,21 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     const me = await this.members.need(name, username);
     const [room, members] = await Promise.all([
       this.rooms.findOne({ name }),
-      this.members.list(name),
+      this.members.list(name, username),
     ]);
     if (!room) throw new NotFoundException(NO_ROOM);
     const person = (await this.direct.peopleIn([room], username)).get(name);
+    const quiet = person && (await this.direct.quietAmong([name], username));
     return {
       ...toInfo(room, person),
       blocked:
         !!person && (await this.direct.isBlocked(username, person.username)),
       ...yours(me),
+      /** When the other person of a conversation was here last, if they show it. */
+      lastSeen:
+        person && !quiet?.size
+          ? await this.users.lastSeen(person.username, username)
+          : null,
       members,
     };
   }

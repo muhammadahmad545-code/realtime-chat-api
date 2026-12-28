@@ -1,4 +1,5 @@
 import {
+  BeforeApplicationShutdown,
   HttpException,
   HttpStatus,
   Injectable,
@@ -27,6 +28,7 @@ import { LiveService } from '../live/live.service';
 import type { ChatSocket } from '../live/live.service';
 import { MembersService } from '../rooms/members.service';
 import { RoomDto } from '../rooms/rooms.dto';
+import { UsersService } from '../users/users.service';
 import { ChatService } from './chat.service';
 import {
   SwitchDto,
@@ -47,11 +49,17 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 @Injectable()
 @WebSocketGateway()
 export class ChatGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements
+    OnGatewayInit,
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    BeforeApplicationShutdown
 {
   private readonly logger = new Logger(ChatGateway.name);
   private readonly eventLimit = new RateLimiter(100, 10_000);
   private readonly connectLimit = new RateLimiter(60, 60_000);
+
+  private closing = false;
 
   constructor(
     private readonly auth: AuthService,
@@ -60,6 +68,7 @@ export class ChatGateway
     private readonly direct: DirectService,
     private readonly live: LiveService,
     private readonly calls: CallsService,
+    private readonly users: UsersService,
   ) {}
 
   afterInit(server: Server) {
@@ -77,6 +86,8 @@ export class ChatGateway
             sessionId: id,
             expiresAt,
             open: new Set(),
+            hidesOnline: !!user.hidesOnline,
+            hidesReading: !!user.hidesReading,
           };
           next();
         })
@@ -114,6 +125,7 @@ export class ChatGateway
       await this.live.follow(socket, rooms, quiet);
       // From here on nothing is missed, so now is the time to load.
       socket.emit('ready');
+      this.wasHere(socket);
       await this.calls.connected(socket);
       return true;
     } catch {
@@ -122,9 +134,23 @@ export class ChatGateway
     }
   }
 
+  beforeApplicationShutdown() {
+    this.closing = true;
+  }
+
+  /** Not when everyone is cut off because the server stops: they are back in a moment. */
+  private wasHere(socket: ChatSocket) {
+    if (this.closing) return;
+    this.users
+      .wasHere(socket.data.username)
+      .catch((error) => this.logger.error(error));
+  }
+
   handleDisconnect(socket: ChatSocket) {
     clearTimeout(socket.data.expiry);
-    this.live.disconnect(socket);
+    if (this.live.disconnect(socket)) {
+      this.wasHere(socket);
+    }
     this.calls.disconnected(socket);
   }
 
@@ -144,8 +170,8 @@ export class ChatGateway
         throw error;
       }
       return {
-        online: this.live.presence.in(room),
-        readers: await this.chat.readersOf(room),
+        online: socket.data.hidesOnline ? [] : this.live.presence.in(room),
+        readers: await this.chat.readersOf(room, username),
       };
     });
   }
@@ -191,7 +217,7 @@ export class ChatGateway
       const { username } = socket.data;
       // Not from someone who is muted or blocked.
       if (typing) await this.members.needVoice(room, username);
-      this.live.toOthers(room, username, 'typing', { room, username, typing });
+      this.live.showTyping(socket, room, typing);
       return {};
     });
   }

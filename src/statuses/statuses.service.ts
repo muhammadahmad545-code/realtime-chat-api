@@ -76,6 +76,11 @@ export class StatusesService implements OnModuleInit {
         status.username === me ? status.seenBy.map((v) => v.username) : [],
       ),
     ]);
+    // Whoever does not show what they read is left out, and does not see it of others.
+    const hiding = await this.users.hiding('reading', [me, ...people.keys()]);
+    const seers = new Map(
+      [...people].filter(([name]) => !hiding.has(me) && !hiding.has(name)),
+    );
     const byOwner = new Map<string, StatusDocument[]>();
     for (const status of found) {
       const { username } = status;
@@ -87,7 +92,7 @@ export class StatusesService implements OnModuleInit {
         const user = people.get(username);
         const mine = username === me;
         return user
-          ? { user, mine, items: items.map((s) => view(s, me, people)) }
+          ? { user, mine, items: items.map((s) => view(s, me, seers)) }
           : [];
       })
       .sort(

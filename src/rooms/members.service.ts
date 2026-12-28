@@ -71,6 +71,11 @@ export const mutedUntil = (member: Member) =>
 export class MembersService implements OnModuleInit {
   private readonly inviteLimit = new RateLimiter(20, 10 * 60_000);
 
+  private readonly onGone: ((
+    room: string,
+    username: string,
+  ) => Promise<void>)[] = [];
+
   constructor(
     @InjectModel(Room.name) private readonly rooms: Model<Room>,
     @InjectModel(Member.name) private readonly members: Model<Member>,
@@ -297,7 +302,9 @@ export class MembersService implements OnModuleInit {
     if (before === 'admin' && target.role === 'member') {
       await this.endInvitesOf(room, username, before);
     }
-    return this.announce(target);
+    const view = await this.announce(target);
+    const hidden = view.online && (await this.users.hides('online', actor));
+    return hidden ? { ...view, online: false } : view;
   }
 
   /** The old owner stays as an admin. */
@@ -552,10 +559,23 @@ export class MembersService implements OnModuleInit {
     return this.members.find({ username });
   }
 
-  async list(room: string): Promise<MemberView[]> {
+  /** Someone who neither turned the chat off nor put it aside. */
+  async isListening(room: string, username: string): Promise<boolean> {
+    return !!(await this.members.exists({
+      room,
+      username,
+      notify: { $ne: 'off' },
+      archived: { $ne: true },
+    }));
+  }
+
+  /** As `me` may see it. */
+  async list(room: string, me: string): Promise<MemberView[]> {
     const members = await this.members.find({ room });
     const people = await this.users.publicOf(members.map((m) => m.username));
-    const online = new Set(this.live.presence.in(room));
+    const online = new Set(
+      (await this.users.hides('online', me)) ? [] : this.live.presence.in(room),
+    );
     return members
       .filter((member) => people.has(member.username))
       .map((member) => ({
@@ -579,6 +599,11 @@ export class MembersService implements OnModuleInit {
   }
 
   /** Takes someone out, in the database first and then on all their devices. */
+  /** Something to do when someone is not in a group any more. */
+  whenGone(act: (room: string, username: string) => Promise<void>) {
+    this.onGone.push(act);
+  }
+
   async remove(
     room: string,
     username: string,
@@ -599,6 +624,7 @@ export class MembersService implements OnModuleInit {
     await this.reminders.forgetRoom(room, username);
     this.live.toViewers(room, 'member:left', { room, username });
     await this.live.drop(username, room, reason);
+    for (const act of this.onGone) await act(room, username);
     this.live.publicRoomsChanged();
   }
 
@@ -618,7 +644,7 @@ export class MembersService implements OnModuleInit {
       mutedUntil: mutedUntil(member)?.toISOString() ?? null,
       online: this.live.presence.in(room).includes(username),
     };
-    this.live.toViewers(room, 'member', { room, member: view });
+    this.live.showMember(room, view);
     // Their own role or mute shows in their room list data.
     this.live.toUser(username, 'rooms');
     return view;

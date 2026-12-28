@@ -37,6 +37,30 @@ export class User {
   @Prop({ type: Date })
   pausedUntil?: Date;
 
+  /** When the last page of theirs was closed. */
+  @Prop({ type: Date })
+  lastSeenAt?: Date;
+
+  /** Nobody sees when they are here, and they do not see it of others. */
+  @Prop()
+  hidesOnline?: boolean;
+
+  /** The same for what they have read. */
+  @Prop()
+  hidesReading?: boolean;
+
+  /** The secret they share with their authenticator app. */
+  @Prop({ select: false })
+  twoStep?: string;
+
+  /** One that they have not confirmed with a code yet. */
+  @Prop({ select: false })
+  twoStepNew?: string;
+
+  /** The half minute of the last code they used, so that none works twice. */
+  @Prop({ select: false })
+  twoStepUsed?: number;
+
   createdAt: Date;
 }
 

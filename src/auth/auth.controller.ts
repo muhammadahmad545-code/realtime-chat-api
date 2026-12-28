@@ -24,6 +24,7 @@ import { UserDocument } from '../users/user.schema';
 import { toProfile, UsersService } from '../users/users.service';
 import {
   ChangePasswordDto,
+  CodeDto,
   ConfirmDto,
   LoginDto,
   NewNameDto,
@@ -129,6 +130,44 @@ export class AuthController {
   })
   recoveryCode(@CurrentUser() user: UserDocument, @Body() dto: ConfirmDto) {
     return this.auth.replaceRecoveryCode(user, dto.password);
+  }
+
+  @Get('two-step')
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Is a code from an authenticator app needed?' })
+  async twoStep(@CurrentUser() user: UserDocument) {
+    return { on: await this.users.usesTwoSteps(user.id) };
+  }
+
+  @Post('two-step')
+  @HttpCode(200)
+  @LimitAttempts()
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Get a secret for your authenticator app' })
+  startTwoStep(@CurrentUser() user: UserDocument, @Body() dto: ConfirmDto) {
+    return this.auth.startTwoStep(user, dto.password);
+  }
+
+  @Post('two-step/confirm')
+  @HttpCode(204)
+  @LimitAttempts()
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Turn it on with the first code' })
+  confirmTwoStep(@CurrentUser() user: UserDocument, @Body() dto: CodeDto) {
+    return this.auth.confirmTwoStep(user, dto.code);
+  }
+
+  @Post('two-step/off')
+  @HttpCode(204)
+  @LimitAttempts()
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Turn it off again' })
+  stopTwoStep(@CurrentUser() user: UserDocument, @Body() dto: ConfirmDto) {
+    return this.auth.stopTwoStep(user, dto.password);
   }
 
   @Get('sessions')

@@ -89,6 +89,18 @@ describe('presence', () => {
     expect(presence.disconnect('ann', 'tab2')).toEqual([]);
   });
 
+  it('hides someone at once, also while an old connection is still closing', () => {
+    const presence = new Presence();
+    presence.connect('ann', 'phone');
+    presence.addTo('r', 'ann');
+    expect(presence.choose('ann', true)).toEqual(['r']);
+    presence.connect('ann', 'laptop', true);
+    expect(presence.addTo('r', 'ann')).toBe(false);
+    presence.disconnect('ann', 'phone');
+    presence.choose('ann', false);
+    expect(presence.addTo('r', 'ann')).toBe(true);
+  });
+
   it('never shows someone who is not connected', () => {
     const presence = new Presence();
     expect(presence.addTo('r', 'bob')).toBe(false);

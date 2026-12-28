@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsString, MaxLength } from 'class-validator';
 import { CanBeMissing } from '../common/missing';
 import { oneLine, tidy } from '../common/text';
 
@@ -45,6 +45,18 @@ export class ProfileDto {
   @IsString()
   @MaxLength(200, { message: 'This can be up to 200 characters' })
   bio?: string;
+}
+
+export class PrivacyDto {
+  @ApiProperty({ required: false, description: 'When you are here' })
+  @CanBeMissing()
+  @IsBoolean()
+  showOnline?: boolean;
+
+  @ApiProperty({ required: false, description: 'What you have read' })
+  @CanBeMissing()
+  @IsBoolean()
+  showReading?: boolean;
 }
 
 export class SearchDto {

@@ -194,6 +194,24 @@ describe('accounts', () => {
     await login({ username: 'ann', password: PASSWORD }).expect(200);
   });
 
+  it('counts guesses that come at the same moment', async () => {
+    await t.register('second');
+    const all = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        login({ username: 'second', password: `wrong ${i}` }),
+      ),
+    );
+    expect(all.filter((res) => res.status === 401)).toHaveLength(30);
+    expect(all.filter((res) => res.status === 429)).toHaveLength(10);
+  });
+
+  it('does not count signing in with the right password', async () => {
+    await t.register('third');
+    for (let i = 0; i < 32; i++) {
+      await login({ username: 'third', password: PASSWORD }).expect(200);
+    }
+  });
+
   describe('profile picture', () => {
     it('can be added at sign-up and is served safely', async () => {
       const res = await t

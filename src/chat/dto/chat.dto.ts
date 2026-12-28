@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -15,12 +16,15 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
 import { CanBeMissing } from '../../common/missing';
 import { IsEmoji } from '../../common/emoji';
+import { GAMES } from '../../games/rules';
+import type { GameKind } from '../../games/rules';
 import { RoomDto } from '../../rooms/rooms.dto';
 import { OneLine, OneLines, Trim } from '../../users/users.dto';
 
@@ -28,6 +32,8 @@ import { OneLine, OneLines, Trim } from '../../users/users.dto';
 export const MAX_VOICE_SECONDS = 300;
 export const MAX_POLL_OPTIONS = 10;
 export const MAX_LIST_ITEMS = 50;
+const MAX_BILL_PEOPLE = 50;
+const MAX_PAGE = 200;
 const LIST_ITEM_LENGTH = 'Each thing on it needs 1 to 120 characters';
 
 export class SendMessageDto extends RoomDto {
@@ -190,6 +196,56 @@ export class SendMessageDto extends RoomDto {
   @IsString()
   @Length(1, 100)
   contact?: string;
+
+  @ApiProperty({
+    required: false,
+    enum: GAMES,
+    description:
+      'Asks someone to play: "three" is tic-tac-toe, "four" is four in a row',
+  })
+  @CanBeMissing()
+  @IsIn(GAMES)
+  game?: GameKind;
+
+  @ApiProperty({
+    required: false,
+    example: 600_000,
+    description:
+      'Makes this a bill that you paid; `content` is what for. In hundredths: 600000 is 6000.00.',
+  })
+  @CanBeMissing()
+  @IsInt({ message: 'Write how much it was' })
+  @Min(1, { message: 'Write how much it was' })
+  @Max(100_000_000_000, { message: 'This is too much for one bill' })
+  billAmount?: number;
+
+  @ApiProperty({ required: false, example: 'PKR' })
+  @CanBeMissing()
+  @Matches(/^[A-Z]{3}$/, { message: 'Choose a currency' })
+  billCurrency?: string;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description: 'Usernames of everyone who shares it, with or without you',
+  })
+  @CanBeMissing()
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Choose who shares it' })
+  @ArrayMaxSize(MAX_BILL_PEOPLE, {
+    message: `Up to ${MAX_BILL_PEOPLE} people can share a bill`,
+  })
+  @IsString({ each: true })
+  @ArrayUnique()
+  billPeople?: string[];
+
+  @ApiProperty({
+    required: false,
+    description: 'The picture can be looked at once. Only between two people.',
+  })
+  @CanBeMissing()
+  @IsBoolean()
+  once?: boolean;
 
   @ApiProperty({
     required: false,
@@ -356,4 +412,16 @@ export class HistoryDto {
   @CanBeMissing()
   @IsMongoId()
   around?: string;
+
+  @ApiProperty({
+    required: false,
+    maximum: MAX_PAGE,
+    description: 'How many at a time. 50 when it is missing.',
+  })
+  @CanBeMissing()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_PAGE)
+  limit?: number;
 }

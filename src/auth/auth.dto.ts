@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { CanBeMissing } from '../common/missing';
 import { IsString, Length, Matches, MaxLength } from 'class-validator';
 
 // bcrypt only reads the first 72 bytes.
@@ -32,6 +33,22 @@ export class LoginDto {
   @IsString()
   @MaxLength(200)
   password: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'From the authenticator app, when the account asks for it',
+  })
+  @CanBeMissing()
+  @IsString()
+  @MaxLength(20)
+  code?: string;
+}
+
+export class CodeDto {
+  @ApiProperty({ example: '123456', description: 'From your authenticator' })
+  @IsString()
+  @MaxLength(20)
+  code: string;
 }
 
 export class RecoverDto {

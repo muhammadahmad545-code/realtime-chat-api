@@ -88,7 +88,10 @@ export class CallsService implements OnModuleDestroy {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    const people = await this.users.publicOf([me, other]);
+    const [people, hiding] = await Promise.all([
+      this.users.publicOf([me, other]),
+      this.users.hiding('online', [me, other]),
+    ]);
     // From here to where the call is kept, nothing waits: two people who call each other
     // at the same moment never end up in two calls.
     const mine = this.byPerson.get(me);
@@ -131,8 +134,8 @@ export class CallsService implements OnModuleDestroy {
     return {
       id: call.id,
       servers: this.config.callServers,
-      /** Is any page of theirs open? */
-      online: this.live.presence.connections(other) > 0,
+      /** Is any page of theirs open? Null when one of the two does not show such things. */
+      online: hiding.size ? null : this.live.presence.connections(other) > 0,
     };
   }
 

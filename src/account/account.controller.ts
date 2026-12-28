@@ -36,8 +36,8 @@ import { MembersService } from '../rooms/members.service';
 import { ListOfChatsDto, UsernameDto } from '../rooms/rooms.dto';
 import { RoomsService } from '../rooms/rooms.service';
 import { UserDocument } from '../users/user.schema';
-import { ProfileDto, SearchDto } from '../users/users.dto';
-import { toProfile, UsersService } from '../users/users.service';
+import { PrivacyDto, ProfileDto, SearchDto } from '../users/users.dto';
+import { privacyOf, toProfile, UsersService } from '../users/users.service';
 
 /** Your own profile, other people's profiles, and leaving for good. */
 @ApiTags('People')
@@ -121,6 +121,23 @@ export class AccountController {
   @ApiOperation({ summary: 'Make, change or delete a list of your chats' })
   async setList(@Me() me: string, @Body() dto: ListOfChatsDto) {
     await this.members.setList(me, dto);
+  }
+
+  @Get('me/privacy')
+  @ApiOperation({ summary: 'What others see of you' })
+  privacy(@CurrentUser() user: UserDocument) {
+    return privacyOf(user);
+  }
+
+  @Patch('me/privacy')
+  @ApiOperation({
+    summary: 'Choose what others see of you',
+    description: 'What you do not show, you do not see of others either.',
+  })
+  async setPrivacy(@CurrentUser() user: UserDocument, @Body() dto: PrivacyDto) {
+    const now = await this.users.setPrivacy(user.id, dto);
+    this.live.reconnect(user.username, !now.showOnline);
+    return now;
   }
 
   @Patch('me')

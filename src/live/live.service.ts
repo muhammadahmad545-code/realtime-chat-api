@@ -1,3 +1,4 @@
+import { isDirect } from '../rooms/rooms.schemas';
 import { Injectable } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { Presence } from './presence';
@@ -10,6 +11,10 @@ export interface SocketData {
   open: Set<string>;
   /** The page is hidden, such as on a locked phone, and shows nothing itself. */
   away?: boolean;
+  /** They do not show when they are here, and do not see it of others. */
+  hidesOnline: boolean;
+  /** The same for what they have read. */
+  hidesReading: boolean;
   expiry?: NodeJS.Timeout;
   /** False when the connection was refused after all. */
   ready?: Promise<boolean>;
@@ -28,6 +33,9 @@ const user = (username: string) => `user:${username}`;
 const session = (id: string) => `session:${id}`;
 /** People looking at the list of public rooms. */
 const BROWSING = 'browsing';
+const HIDES_ONLINE = 'hides-online';
+const SHOWS_ONLINE = 'shows-online';
+const HIDES_READING = 'hides-reading';
 const BROWSING_EVERY_MS = 3000;
 /** Tabs and devices of one person. */
 export const MAX_CONNECTIONS = 20;
@@ -48,9 +56,14 @@ export class LiveService {
     this.server.to(viewers(room)).emit(event, data);
   }
 
-  /** Everyone who has the room open, apart from this person. */
-  toOthers(room: string, username: string, event: string, data: object) {
-    this.server.to(viewers(room)).except(user(username)).emit(event, data);
+  /** Typing shows that someone is here, so it follows the same choice. */
+  showTyping(socket: ChatSocket, room: string, typing: boolean) {
+    const { username, hidesOnline } = socket.data;
+    if (hidesOnline) return;
+    this.server
+      .to(viewers(room))
+      .except([user(username), HIDES_ONLINE])
+      .emit('typing', { room, username, typing });
   }
 
   toMembers(room: string, event: string, data: object) {
@@ -79,10 +92,15 @@ export class LiveService {
 
   /** False when this person has too many connections already. */
   async connect(socket: ChatSocket): Promise<boolean> {
-    const { username, sessionId } = socket.data;
+    const { username, sessionId, hidesOnline, hidesReading } = socket.data;
     if (this.isFull(username)) return false;
-    this.presence.connect(username, socket.id);
-    await socket.join([user(username), session(sessionId)]);
+    this.presence.connect(username, socket.id, hidesOnline);
+    await socket.join([
+      user(username),
+      session(sessionId),
+      hidesOnline ? HIDES_ONLINE : SHOWS_ONLINE,
+      ...(hidesReading ? [HIDES_READING] : []),
+    ]);
     return true;
   }
 
@@ -99,11 +117,34 @@ export class LiveService {
     }
   }
 
-  disconnect(socket: ChatSocket) {
+  /** True when this was their last connection. */
+  disconnect(socket: ChatSocket): boolean {
     const { username } = socket.data;
+    const there = this.presence.connections(username) > 0;
     for (const room of this.presence.disconnect(username, socket.id)) {
+      this.announce(room, username, false, new Date());
+    }
+    return there && !this.presence.connections(username);
+  }
+
+  /**
+   * Every page of theirs connects again by itself, which gives it the new choices and loads
+   * what it shows once more.
+   */
+  reconnect(username: string, hidesOnline: boolean) {
+    // First, or it would look as if they had only just left.
+    for (const room of this.presence.choose(username, hidesOnline)) {
       this.announce(room, username, false);
     }
+    const { adapter, sockets } = this.server.sockets;
+    for (const id of [...(adapter.rooms.get(user(username)) ?? [])]) {
+      sockets.get(id)?.conn.close();
+    }
+  }
+
+  /** Someone has read up to a message. */
+  showSeen(room: string, data: object) {
+    this.server.to(viewers(room)).except(HIDES_READING).emit('seen', data);
   }
 
   /** Gives every connection of a member the updates of a room. */
@@ -188,12 +229,26 @@ export class LiveService {
     }
   }
 
-  private announce(room: string, username: string, online: boolean) {
-    this.toMembers(room, 'online', {
-      room,
-      username,
-      online,
-      count: this.presence.count(room),
-    });
+  /** Someone new, or with a new role. Whoever hides being online does not see it here. */
+  showMember(room: string, member: { online: boolean }) {
+    const all = this.server.to(viewers(room));
+    all.except(HIDES_ONLINE).emit('member', { room, member });
+    all
+      .except(SHOWS_ONLINE)
+      .emit('member', { room, member: { ...member, online: false } });
+  }
+
+  /** `at` is when they left, for the other person of a conversation. */
+  private announce(room: string, username: string, online: boolean, at?: Date) {
+    this.server
+      .to(members(room))
+      .except(HIDES_ONLINE)
+      .emit('online', {
+        room,
+        username,
+        online,
+        count: this.presence.count(room),
+        ...(at && isDirect(room) && { at: at.toISOString() }),
+      });
   }
 }

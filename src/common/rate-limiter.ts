@@ -21,6 +21,12 @@ export class RateLimiter {
     return window.used <= this.limit;
   }
 
+  /** One action was fine after all, and does not count. */
+  giveBack(key: string) {
+    const window = this.windows.get(key);
+    if (window) window.used -= 1;
+  }
+
   /** Is the limit used up? Does not count anything. */
   isFull(key: string, now = Date.now()): boolean {
     const window = this.windows.get(key);

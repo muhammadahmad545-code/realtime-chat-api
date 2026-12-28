@@ -39,6 +39,7 @@ import { CANCELLED, EventNews } from '../events/event-news';
 import { RemindersService } from '../reminders/reminders.service';
 import { inFuture } from '../common/time';
 import {
+  Bill,
   CallRecord,
   ChatEvent,
   filesIn,
@@ -51,7 +52,7 @@ import {
   whatItSays,
 } from './chat.schemas';
 import { HistoryDto, SendMessageDto, Shared } from './dto/chat.dto';
-import { MessageViews, MessageView } from './message-views';
+import { LOOK_MS, MessageViews, MessageView } from './message-views';
 import { isInPack } from '../stickers/pack';
 import { StatusesService } from '../statuses/statuses.service';
 import { StickersService } from '../stickers/stickers.service';
@@ -68,10 +69,11 @@ const AT_ONCE = 200;
 const HOUR_MS = 60 * 60_000;
 const MAX_MESSAGES_PER_DAY = 3000;
 const REMIND_BEFORE_MS = 30 * 60_000;
+const UNPAID = { paidAt: { $exists: false } };
 const EVERYONE = /(?<![\w@.-])@everyone(?![\w-])/i;
 /** What to look for in each part of the shared things of a chat. */
 const SHARED_FILTER: Record<Shared, object> = {
-  pictures: { image: { $exists: true } },
+  pictures: { image: { $exists: true }, once: { $exists: false } },
   files: { file: { $exists: true } },
   recordings: { voice: { $exists: true } },
   links: { content: /https?:\/\/[^\s<>"]/i },
@@ -191,11 +193,17 @@ export class ChatService implements OnModuleInit {
     clientId?: string,
   ): Promise<MessageView> {
     const message = await this.find(username, id);
-    const { poll, event, list, call } = message;
-    if (poll || event || list || call) {
-      const kind = poll ? 'A poll' : event ? 'An event' : list && 'A checklist';
-      throw new BadRequestException(`${kind || 'A call'} cannot be forwarded`);
-    }
+    const { poll, event, list, call, game, bill, once } = message;
+    const [kind] = [
+      poll && 'A poll',
+      event && 'An event',
+      list && 'A checklist',
+      call && 'A call',
+      game && 'A game',
+      bill && 'A bill',
+      once && 'A picture to look at once',
+    ].filter(Boolean);
+    if (kind) throw new BadRequestException(`${kind} cannot be forwarded`);
     return this.send(username, { room, clientId }, message);
   }
 
@@ -221,19 +229,27 @@ export class ChatService implements OnModuleInit {
     ) {
       throw new BadRequestException('The message you are answering is gone');
     }
+    if (dto.once || dto.game) await this.needPartner(dto, sender);
+    const bill = await this.billOf(dto, sender);
     const everyone = !from && callsEveryone(content, dto.room, role);
     if (everyone && !this.everyoneLimit.allow(sender)) {
       throw tooFast('You called everyone very often. Wait a few minutes.');
     }
     const room = await this.rooms.findOne({ name: dto.room });
-    // An event stays until it is over.
-    const expiresAt = room
-      ? goneAfter(room, event?.endsAt ?? event?.startsAt)
-      : undefined;
+    // An event stays until it is over, and a bill until everyone has paid.
+    const expiresAt =
+      room && !bill
+        ? goneAfter(room, event?.endsAt ?? event?.startsAt)
+        : undefined;
     // Names in a forwarded text were meant for the people of another chat.
     const mentions = from
       ? undefined
-      : await this.mentionsIn(dto.room, content);
+      : bill && !isDirect(dto.room)
+        ? // They owe something, so they hear about it like about their name.
+          bill.shares
+            .map(({ username }) => username)
+            .filter((name) => name !== sender)
+        : await this.mentionsIn(dto.room, content);
     const sticker = from ? from.sticker : dto.sticker;
     if (
       dto.sticker !== undefined &&
@@ -286,6 +302,9 @@ export class ChatService implements OnModuleInit {
         location: from ? from.location : locationOf(dto),
         contact,
         about,
+        game: dto.game && { kind: dto.game, players: [sender] },
+        bill,
+        once: dto.once ? { opened: false } : undefined,
         forwarded: from ? true : undefined,
       });
     } catch (error) {
@@ -297,6 +316,49 @@ export class ChatService implements OnModuleInit {
       throw error;
     }
     return { ...(await this.finish(saved)), created: true };
+  }
+
+  /** A game needs someone else, and a picture to look at once exactly one. */
+  private async needPartner({ room, once }: SendMessageDto, sender: string) {
+    if (once && !isDirect(room)) {
+      throw new BadRequestException(
+        'A picture to look at once can only be sent to one person',
+      );
+    }
+    if (
+      isDirect(room) &&
+      (await this.direct.otherIn(room, sender)) === sender
+    ) {
+      throw new BadRequestException('There is nobody else in this chat');
+    }
+  }
+
+  /** The same for everyone. What cannot be divided is spread over the first few. */
+  private async billOf(
+    { room, billAmount, billCurrency, billPeople }: SendMessageDto,
+    sender: string,
+  ): Promise<Bill | undefined> {
+    if (!billAmount || !billCurrency || !billPeople) return undefined;
+    const members = await this.members.among(room, billPeople);
+    const there = new Set(members.map((member) => member.username));
+    if (billPeople.some((name) => !there.has(name))) {
+      throw new BadRequestException('Someone on the bill is not in this chat');
+    }
+    if (billPeople.every((name) => name === sender)) {
+      throw new BadRequestException('Choose who shares it with you');
+    }
+    const each = Math.floor(billAmount / billPeople.length);
+    if (!each) throw new BadRequestException('This is too little to share');
+    const rest = billAmount % billPeople.length;
+    return {
+      amount: billAmount,
+      currency: billCurrency,
+      shares: billPeople.map((username, n) => ({
+        username,
+        amount: each + (n < rest ? 1 : 0),
+        paidAt: username === sender ? new Date() : undefined,
+      })),
+    };
   }
 
   /** Makes a saved message the newest one of its chat. */
@@ -416,8 +478,9 @@ export class ChatService implements OnModuleInit {
       throw new ForbiddenException('You can only edit your own messages');
     }
     const { image, file, content: before, forwarded } = message;
+    const { poll, event, list, bill, once } = message;
     const isText = !!(before || image || file);
-    if (forwarded || message.poll || message.event || message.list || !isText) {
+    if (forwarded || poll || event || list || bill || once || !isText) {
       // People already answered this question, or it is not your own text.
       throw new BadRequestException('This message cannot be edited');
     }
@@ -472,6 +535,9 @@ export class ChatService implements OnModuleInit {
       contact: undefined,
       call: undefined,
       about: undefined,
+      game: undefined,
+      bill: undefined,
+      once: undefined,
       forwarded: undefined,
       reactions: undefined,
       mentions: undefined,
@@ -520,6 +586,64 @@ export class ChatService implements OnModuleInit {
     if (members.every((member) => !stillHas(member, changed))) {
       await this.takeAway({ _id });
     }
+  }
+
+  /**
+   * The picture of a message that can be looked at once. The other person may ask again for
+   * a moment, in case it did not arrive.
+   */
+  async look(username: string, id: string): Promise<string> {
+    const message = await this.find(username, id);
+    const { once, sender, _id } = message;
+    if (!once) throw new BadRequestException('There is no such picture');
+    if (sender === username) {
+      throw new BadRequestException('Only the other person can open it');
+    }
+    const now = new Date();
+    // In one step, so that two devices cannot both be the first.
+    const first = await this.messages.findOneAndUpdate(
+      { _id, 'once.opened': false, image: { $exists: true } },
+      { $set: { once: { opened: true, openedAt: now } } },
+      { returnDocument: 'after' },
+    );
+    const found = first ?? (await this.messages.findById(_id));
+    const since = found?.once?.openedAt?.getTime() ?? 0;
+    if (!found?.image || now.getTime() - since > LOOK_MS) {
+      throw new BadRequestException('This picture was opened already');
+    }
+    if (first) await this.showChange(first, 'viewers');
+    return found.image.id;
+  }
+
+  /** In a chat where messages disappear, a bill only does after everyone has paid. */
+  async keepWhileOpen(message: MessageDocument) {
+    const { _id, room, bill } = message;
+    const chat = await this.rooms.findOne({ name: room });
+    const isOpen = { 'bill.shares': { $elemMatch: UNPAID } };
+    const paid = !!bill?.shares.every((share) => share.paidAt);
+    const expiresAt = paid && chat ? goneAfter(chat) : undefined;
+    // Somebody may have changed it in the meantime.
+    await this.messages.updateOne(
+      paid ? { _id, $nor: [isOpen] } : { _id, ...isOpen },
+      expiresAt ? { $set: { expiresAt } } : { $unset: { expiresAt: 1 } },
+    );
+    message.expiresAt = expiresAt;
+  }
+
+  /** Pictures that were looked at are deleted for good. */
+  async removeOpened() {
+    const over = await this.messages
+      .find({
+        'once.openedAt': { $lte: new Date(Date.now() - LOOK_MS) },
+        image: { $exists: true },
+      })
+      .limit(AT_ONCE);
+    if (!over.length) return;
+    await this.messages.updateMany(
+      { _id: { $in: over.map((message) => message._id) } },
+      { $unset: { image: 1, 'once.openedAt': 1 } },
+    );
+    await this.images.remove(filesIn(...over));
   }
 
   async react(username: string, id: string, emoji: string, on: boolean) {
@@ -687,13 +811,13 @@ export class ChatService implements OnModuleInit {
   async history(
     username: string,
     room: string,
-    { before, after, around }: HistoryDto = {},
+    { before, after, around, limit = PAGE_SIZE }: HistoryDto = {},
   ) {
     const me = await this.members.need(room, username);
     if (around) {
       const [older, newer] = await Promise.all([
-        this.page(me, 'older', around, PAGE_SIZE / 2),
-        this.page(me, 'newer', around, PAGE_SIZE / 2, true),
+        this.page(me, 'older', around, Math.ceil(limit / 2)),
+        this.page(me, 'newer', around, Math.ceil(limit / 2), true),
       ]);
       return {
         messages: await this.views.present([...older.found, ...newer.found]),
@@ -702,8 +826,8 @@ export class ChatService implements OnModuleInit {
       };
     }
     const { found, more } = after
-      ? await this.page(me, 'newer', after, PAGE_SIZE)
-      : await this.page(me, 'older', before, PAGE_SIZE);
+      ? await this.page(me, 'newer', after, limit)
+      : await this.page(me, 'older', before, limit);
     return {
       messages: await this.views.present(found),
       hasMore: after ? true : more,
@@ -812,7 +936,9 @@ export class ChatService implements OnModuleInit {
     );
     if (!matchedCount) return false;
     await this.notifications.readUpTo(username, room, _id);
-    this.live.toViewers(room, 'seen', { room, username, messageId });
+    if (!(await this.users.hides('reading', username))) {
+      this.live.showSeen(room, { room, username, messageId });
+    }
     // Clears the unread count on their other devices.
     this.live.toUser(username, 'read', { room });
     return true;
@@ -843,14 +969,25 @@ export class ChatService implements OnModuleInit {
     this.live.toUser(username, 'rooms');
   }
 
-  /** Everyone's read position in a room: username to message id. */
-  async readersOf(room: string): Promise<Record<string, string>> {
+  /**
+   * Everyone's read position in a room: username to message id. Without those who do not
+   * show it, and nobody else's for someone who does not.
+   */
+  async readersOf(room: string, me: string): Promise<Record<string, string>> {
     const members = await this.memberships.find({
       room,
       readUpTo: { $exists: true },
     });
+    const hiding = await this.users.hiding('reading', [
+      me,
+      ...members.map((member) => member.username),
+    ]);
+    const shown = members.filter(
+      ({ username }) =>
+        username === me || !(hiding.has(username) || hiding.has(me)),
+    );
     return Object.fromEntries(
-      members.map((member) => [member.username, member.readUpTo!.toString()]),
+      shown.map((member) => [member.username, member.readUpTo!.toString()]),
     );
   }
 
@@ -968,6 +1105,25 @@ export class ChatService implements OnModuleInit {
         { arrayFilters: [{ [`mine.${part}`]: username }] },
       );
     }
+    // Nobody can finish a game with someone who is gone.
+    await this.messages.updateMany(
+      { 'game.players': username, 'game.end': { $exists: false } },
+      { $set: { 'game.end': 'stopped' } },
+    );
+    await this.messages.updateMany(
+      { 'game.players': username },
+      { $set: { 'game.players.$[mine]': NOBODY } },
+      { arrayFilters: [{ mine: username }] },
+    );
+    await this.messages.updateMany(
+      { 'game.winner': username },
+      { $set: { 'game.winner': NOBODY } },
+    );
+    await this.messages.updateMany(
+      { 'bill.shares.username': username },
+      { $set: { 'bill.shares.$[mine].username': NOBODY } },
+      { arrayFilters: [{ 'mine.username': username }] },
+    );
     await this.messages.updateMany(
       { contact: username },
       { $set: { contact: NOBODY } },
@@ -1100,6 +1256,17 @@ function checkContent(content: string, dto: SendMessageDto) {
   if ((dto.lat === undefined) !== (dto.lng === undefined)) {
     throw new BadRequestException('A location has a latitude and a longitude');
   }
+  if (dto.once && !dto.imageId) {
+    throw new BadRequestException('Choose a picture');
+  }
+  const { billAmount, billCurrency, billPeople } = dto;
+  const parts = [billAmount, billCurrency, billPeople];
+  const bill = parts.find((part) => part !== undefined);
+  if (bill !== undefined && parts.includes(undefined)) {
+    throw new BadRequestException(
+      'A bill needs an amount, a currency and people',
+    );
+  }
   if (dto.voiceId && !dto.voiceSeconds) {
     throw new BadRequestException('Say how long the recording is');
   }
@@ -1108,6 +1275,8 @@ function checkContent(content: string, dto: SendMessageDto) {
     { given: dto.voiceId, what: 'A voice message' },
     { given: dto.lat, what: 'A location' },
     { given: dto.contact, what: 'A contact' },
+    { given: dto.game, what: 'A game' },
+    { given: bill, what: 'A bill', needs: 'to say what it was for' },
     { given: dto.eventAt, what: 'An event', needs: 'a name' },
     { given: dto.pollOptions, what: 'A poll', needs: 'a question' },
     { given: dto.listItems, what: 'A checklist', needs: 'a name' },

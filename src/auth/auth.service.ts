@@ -40,6 +40,7 @@ import {
   weakness,
 } from './passwords';
 import { deviceName, SignIn } from './session.schema';
+import { newSecret, stepOf } from './totp';
 
 const HASH_ROUNDS = 10;
 const LAST_USED_EVERY_MS = 5 * 60_000;
@@ -98,7 +99,10 @@ export class AuthService implements OnModuleInit {
     return { ...(await this.signIn(user, userAgent)), recoveryCode };
   }
 
-  async login(dto: LoginDto, userAgent?: string): Promise<SignedIn> {
+  async login(
+    dto: LoginDto,
+    userAgent?: string,
+  ): Promise<SignedIn | { needsCode: true }> {
     const key = this.mayTry(dto.username);
     const user = await this.users.findWithSecrets(dto.username);
     const matches = await bcrypt.compare(
@@ -106,9 +110,18 @@ export class AuthService implements OnModuleInit {
       user?.password ?? (await this.unusedHash),
     );
     if (!user || !matches) {
-      this.wrongTries.allow(key);
       throw new UnauthorizedException('Wrong username or password');
     }
+    if (user.twoStep) {
+      if (!dto.code) {
+        this.wrongTries.giveBack(key);
+        return { needsCode: true };
+      }
+      if (!(await this.takesCode(user.id, user.twoStep, dto.code))) {
+        throw new UnauthorizedException(WRONG_CODE);
+      }
+    }
+    this.wrongTries.giveBack(key);
     return this.signIn(user, userAgent);
   }
 
@@ -120,14 +133,17 @@ export class AuthService implements OnModuleInit {
       !user?.recovery ||
       !sameHash(user.recovery, hashRecoveryCode(dto.code))
     ) {
-      this.wrongTries.allow(key);
       throw new UnauthorizedException('Wrong username or recovery code');
     }
+    this.wrongTries.giveBack(key);
     this.mustBeStrong(dto.password, user.username);
     const recoveryCode = newRecoveryCode();
     await this.users.setSecrets(user.id, {
       password: await bcrypt.hash(dto.password, HASH_ROUNDS),
       recovery: hashRecoveryCode(recoveryCode),
+      // The phone with the authenticator may be what they lost.
+      twoStep: null,
+      twoStepNew: null,
     });
     await this.endSessions(user.id);
     return { ...(await this.signIn(user, userAgent)), recoveryCode };
@@ -152,6 +168,55 @@ export class AuthService implements OnModuleInit {
     return { recoveryCode };
   }
 
+  // ---- A second step when signing in ----
+
+  /** A new secret for the authenticator app. It counts after the first right code. */
+  async startTwoStep(user: UserDocument, password: string) {
+    await this.confirm(user, password);
+    if (await this.users.usesTwoSteps(user.id)) {
+      throw new ConflictException('This is on already');
+    }
+    const secret = newSecret();
+    await this.users.setSecrets(user.id, {
+      twoStepNew: secret,
+      // Codes of an earlier secret say nothing about this one.
+      twoStepUsed: null,
+    });
+    const label = encodeURIComponent(`Realtime Chat:${user.username}`);
+    const issuer = encodeURIComponent('Realtime Chat');
+    return {
+      secret,
+      address: `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}`,
+    };
+  }
+
+  async confirmTwoStep(user: UserDocument, code: string) {
+    const key = this.mayTry(user.username);
+    const { twoStepNew } = (await this.users.findWithSecrets(user.username))!;
+    if (!twoStepNew) {
+      this.wrongTries.giveBack(key);
+      throw new BadRequestException('Please start again with your password');
+    }
+    if (!(await this.takesCode(user.id, twoStepNew, code))) {
+      throw new BadRequestException(WRONG_CODE);
+    }
+    this.wrongTries.giveBack(key);
+    await this.users.setSecrets(user.id, {
+      twoStep: twoStepNew,
+      twoStepNew: null,
+    });
+  }
+
+  async stopTwoStep(user: UserDocument, password: string) {
+    await this.confirm(user, password);
+    await this.users.setSecrets(user.id, { twoStep: null, twoStepNew: null });
+  }
+
+  private async takesCode(id: string, secret: string, code: string) {
+    const step = stepOf(secret, code);
+    return step !== null && (await this.users.useStep(id, step));
+  }
+
   /** Throws unless this is the person's current password. */
   async confirm(user: UserDocument, password: string) {
     const key = this.mayTry(user.username);
@@ -159,10 +224,10 @@ export class AuthService implements OnModuleInit {
       user.username,
     ))!;
     if (!(await bcrypt.compare(password, hash))) {
-      this.wrongTries.allow(key);
       // Not 401: that would mean the sign-in itself has ended.
       throw new ForbiddenException('That is not your current password');
     }
+    this.wrongTries.giveBack(key);
   }
 
   /**
@@ -241,9 +306,13 @@ export class AuthService implements OnModuleInit {
     if (problem) throw new BadRequestException(problem);
   }
 
+  /**
+   * Every try counts before it is looked at, or many at the same moment would all get
+   * past the limit. A right one is given back.
+   */
   private mayTry(username: string): string {
     const key = username.toLowerCase();
-    if (this.wrongTries.isFull(key)) {
+    if (!this.wrongTries.allow(key)) {
       throw new HttpException(
         'Too many tries. Please wait a few minutes.',
         HttpStatus.TOO_MANY_REQUESTS,
@@ -272,4 +341,6 @@ export class AuthService implements OnModuleInit {
   }
 }
 
+const WRONG_CODE =
+  'That code is not right, or it was used already. Take the next one.';
 const signInAgain = () => new UnauthorizedException('Please sign in again');
