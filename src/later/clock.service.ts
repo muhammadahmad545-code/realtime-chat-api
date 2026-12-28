@@ -8,6 +8,7 @@ import { ChatService } from '../chat/chat.service';
 import { EventsService } from '../events/events.service';
 import { RemindersService } from '../reminders/reminders.service';
 import { MembersService } from '../rooms/members.service';
+import { StatusesService } from '../statuses/statuses.service';
 import { LaterService } from './later.service';
 
 const EVERY_MS = 3000;
@@ -30,6 +31,7 @@ export class ClockService
     private readonly reminders: RemindersService,
     private readonly events: EventsService,
     private readonly members: MembersService,
+    private readonly statuses: StatusesService,
   ) {}
 
   onApplicationBootstrap() {
@@ -51,6 +53,7 @@ export class ClockService
     for (const job of [
       () => this.later.sendDue(),
       () => this.chat.removeExpired(),
+      () => this.statuses.removeExpired(),
       () => this.reminders.remindDue(),
       () => this.events.remindDue(),
       () => this.members.endQuiet(),

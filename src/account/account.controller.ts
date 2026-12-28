@@ -27,11 +27,13 @@ import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
 import { ChatService } from '../chat/chat.service';
 import { SearchLimit } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
+import { CallsService } from '../calls/calls.service';
+import { StatusesService } from '../statuses/statuses.service';
 import { LaterService } from '../later/later.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MembersService } from '../rooms/members.service';
-import { UsernameDto } from '../rooms/rooms.dto';
+import { ListOfChatsDto, UsernameDto } from '../rooms/rooms.dto';
 import { RoomsService } from '../rooms/rooms.service';
 import { UserDocument } from '../users/user.schema';
 import { ProfileDto, SearchDto } from '../users/users.dto';
@@ -55,6 +57,8 @@ export class AccountController {
     private readonly live: LiveService,
     private readonly direct: DirectService,
     private readonly later: LaterService,
+    private readonly calls: CallsService,
+    private readonly statuses: StatusesService,
   ) {}
 
   @Get()
@@ -100,14 +104,23 @@ export class AccountController {
   })
   async block(@Me() me: string, @Param() { username }: UsernameDto) {
     const blocked = await this.direct.block(me, username);
+    await this.calls.endOf(me, blocked);
     await this.notifications.forgetInvitesFrom(blocked, me);
+    this.statuses.refresh(me, blocked);
   }
 
   @Delete('me/blocked/:username')
   @HttpCode(204)
   @ApiOperation({ summary: 'Unblock someone' })
-  unblock(@Me() me: string, @Param() { username }: UsernameDto) {
-    return this.direct.unblock(me, username);
+  async unblock(@Me() me: string, @Param() { username }: UsernameDto) {
+    this.statuses.refresh(me, await this.direct.unblock(me, username));
+  }
+
+  @Put('me/lists')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Make, change or delete a list of your chats' })
+  async setList(@Me() me: string, @Body() dto: ListOfChatsDto) {
+    await this.members.setList(me, dto);
   }
 
   @Patch('me')
@@ -152,6 +165,8 @@ export class AccountController {
     await this.auth.confirm(user, password);
     const { username } = user;
     await this.auth.endSessions(user.id);
+    await this.calls.endOf(username);
+    await this.statuses.forgetPerson(username);
     await this.later.forgetPerson(username);
     await this.rooms.forgetPerson(username);
     await this.chat.forgetPerson(username);

@@ -18,9 +18,15 @@ import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PublicUser, UsersService } from '../users/users.service';
-import { ChangeMemberDto, MyRoomDto } from './rooms.dto';
+import {
+  ChangeMemberDto,
+  ListOfChatsDto,
+  MAX_LISTS_PER_CHAT,
+  MyRoomDto,
+} from './rooms.dto';
 import {
   Ban,
+  DIRECT_NAME,
   DIRECT_PREFIX,
   isDirect,
   MAX_MEMBERS,
@@ -37,6 +43,7 @@ import {
 export const NO_ROOM = 'This group does not exist, or it is private';
 const MAX_ROOMS_PER_PERSON = 200;
 const MAX_KNOWN = 50;
+const MAX_LISTS = 20;
 
 export interface MemberView {
   user: PublicUser;
@@ -172,7 +179,7 @@ export class MembersService implements OnModuleInit {
     const joined = await this.members.countDocuments({
       username,
       // Otherwise strangers could use up the places by writing to someone.
-      room: { $not: new RegExp(`^\\${DIRECT_PREFIX}`) },
+      room: { $not: DIRECT_NAME },
     });
     if (joined >= MAX_ROOMS_PER_PERSON) {
       throw new ConflictException(
@@ -362,10 +369,71 @@ export class MembersService implements OnModuleInit {
       member.archived = dto.archived || undefined;
       if (dto.archived) member.top = undefined;
     } else if (dto.top) member.archived = undefined;
+    if (dto.lists) await this.putOnLists(member, dto.lists);
+    if (dto.colour !== undefined) member.colour = dto.colour || undefined;
+    if (dto.backdrop !== undefined) member.backdrop = dto.backdrop || undefined;
     // Whoever wants it there wants to see it.
     if (dto.top || dto.favourite) member.hiddenUpTo = undefined;
     await member.save();
     this.live.toUser(username, 'rooms');
+  }
+
+  /**
+   * Makes a list, gives it another name, changes which chats are on it, or deletes it:
+   * then no chats are left. All in one go, so it is never half done.
+   */
+  async setList(username: string, { name, before, rooms }: ListOfChatsDto) {
+    const all = await this.members.find({ username });
+    const wanted = new Set(rooms);
+    const same = (a: string, b?: string) =>
+      a.toLowerCase() === b?.toLowerCase();
+    const others = new Set(
+      all
+        .flatMap((member) => member.lists ?? [])
+        .filter((l) => !same(l, before)),
+    );
+    if (wanted.size) {
+      const taken = [...others].find((list) => same(list, name));
+      if (taken) {
+        throw new ConflictException(`You have a list called ${taken} already`);
+      }
+      if (others.size >= MAX_LISTS) throw tooManyLists();
+    }
+    const changes = all.flatMap((member) => {
+      const old = member.lists ?? [];
+      const lists = old.filter((list) => !same(list, before));
+      const on = wanted.has(member.room);
+      if (on) lists.push(name);
+      if (on && lists.length > MAX_LISTS_PER_CHAT) {
+        throw new BadRequestException(
+          `A chat can be on up to ${MAX_LISTS_PER_CHAT} lists, and one of these is already`,
+        );
+      }
+      if (lists.join('\n') === old.join('\n')) return [];
+      const update = lists.length
+        ? { $set: { lists } }
+        : { $unset: { lists: 1 } };
+      return [{ updateOne: { filter: { _id: member._id }, update } }];
+    });
+    if (!changes.length) return;
+    await this.members.bulkWrite(changes);
+    this.live.toUser(username, 'rooms');
+  }
+
+  /** "work" goes on the list "Work" when there is one. */
+  private async putOnLists(member: MemberDocument, wanted: string[]) {
+    const known: string[] = await this.members.distinct('lists', {
+      username: member.username,
+    });
+    const names = wanted.map(
+      (name) =>
+        known.find((other) => other.toLowerCase() === name.toLowerCase()) ??
+        name,
+    );
+    if (new Set([...known, ...names]).size > MAX_LISTS) {
+      throw tooManyLists();
+    }
+    member.lists = names.length ? names : undefined;
   }
 
   /** People someone writes with or shares a group with, the closest first. */
@@ -556,3 +624,8 @@ export class MembersService implements OnModuleInit {
     return view;
   }
 }
+
+const tooManyLists = () =>
+  new BadRequestException(
+    `You can have up to ${MAX_LISTS} lists. Delete one first`,
+  );

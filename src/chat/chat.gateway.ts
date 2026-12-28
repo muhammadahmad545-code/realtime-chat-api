@@ -19,6 +19,8 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { Server } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
+import { CallIdDto, SignalDto, StartCallDto } from '../calls/calls.dto';
+import { CallsService } from '../calls/calls.service';
 import { RateLimiter } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
@@ -57,6 +59,7 @@ export class ChatGateway
     private readonly members: MembersService,
     private readonly direct: DirectService,
     private readonly live: LiveService,
+    private readonly calls: CallsService,
   ) {}
 
   afterInit(server: Server) {
@@ -111,6 +114,7 @@ export class ChatGateway
       await this.live.follow(socket, rooms, quiet);
       // From here on nothing is missed, so now is the time to load.
       socket.emit('ready');
+      await this.calls.connected(socket);
       return true;
     } catch {
       socket.disconnect(true);
@@ -121,6 +125,7 @@ export class ChatGateway
   handleDisconnect(socket: ChatSocket) {
     clearTimeout(socket.data.expiry);
     this.live.disconnect(socket);
+    this.calls.disconnected(socket);
   }
 
   /** Opens a room on screen. A public room is joined first, unless `join` is false. */
@@ -168,7 +173,7 @@ export class ChatGateway
   away(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
     return this.handle(socket, SwitchDto, body, ({ on }) => {
       socket.data.away = on;
-      return Promise.resolve({});
+      return {};
     });
   }
 
@@ -200,6 +205,48 @@ export class ChatGateway
     });
   }
 
+  // ---- Calls: see CallsService ----
+
+  @SubscribeMessage('call:start')
+  startCall(
+    @ConnectedSocket() socket: ChatSocket,
+    @MessageBody() body: unknown,
+  ) {
+    return this.handle(socket, StartCallDto, body, ({ room, video }) =>
+      this.calls.start(socket, room, video),
+    );
+  }
+
+  @SubscribeMessage('call:answer')
+  answer(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, CallIdDto, body, ({ id }) =>
+      this.calls.answer(socket, id),
+    );
+  }
+
+  @SubscribeMessage('call:signal')
+  signal(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, SignalDto, body, ({ id, data }) => {
+      this.calls.signal(socket, id, data);
+      return {};
+    });
+  }
+
+  @SubscribeMessage('call:resume')
+  resume(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, CallIdDto, body, ({ id }) =>
+      this.calls.resume(socket, id),
+    );
+  }
+
+  @SubscribeMessage('call:end')
+  endCall(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, CallIdDto, body, async ({ id }) => {
+      await this.calls.end(socket, id);
+      return {};
+    });
+  }
+
   private mustBeOpen(socket: ChatSocket, room: string) {
     if (!socket.data.open.has(room)) {
       throw new HttpException('Join the group first', HttpStatus.FORBIDDEN);
@@ -211,7 +258,7 @@ export class ChatGateway
     socket: ChatSocket,
     type: Type<Dto>,
     body: unknown,
-    action: (dto: Dto) => Promise<Result>,
+    action: (dto: Dto) => Promise<Result> | Result,
   ): Promise<Reply<Result>> {
     const no = (status: number, error: string) => ({
       ok: false as const,

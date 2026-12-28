@@ -1,6 +1,9 @@
 import { ApiProperty, OmitType } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
   Equals,
+  IsArray,
   IsBoolean,
   IsBooleanString,
   IsIn,
@@ -16,7 +19,7 @@ import {
 } from 'class-validator';
 import { CanBeMissing } from '../common/missing';
 import { IsEmoji } from '../common/emoji';
-import { OneLine, Trim } from '../users/users.dto';
+import { OneLine, OneLines, Trim } from '../users/users.dto';
 import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
 
 /** A group, or a conversation between two people. */
@@ -134,6 +137,14 @@ export class MyRoomsDto {
   off?: string;
 }
 
+export const MAX_LISTS_PER_CHAT = 5;
+const MAX_LIST_NAME = 24;
+const LIST_NAME = {
+  message: `The name of a list needs 1 to ${MAX_LIST_NAME} characters`,
+};
+/** The website knows what they look like. */
+const LOOK = /^[a-z]{0,20}$/;
+
 export class MyRoomDto {
   @ApiProperty({ required: false, enum: NOTIFY })
   @CanBeMissing()
@@ -175,6 +186,40 @@ export class MyRoomDto {
   @CanBeMissing()
   @IsBoolean()
   archived?: boolean;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    example: ['Work'],
+    description:
+      'Your own lists that this chat is on. Replaces what was there.',
+  })
+  @CanBeMissing()
+  @IsArray()
+  @ArrayMaxSize(MAX_LISTS_PER_CHAT, {
+    message: `A chat can be on up to ${MAX_LISTS_PER_CHAT} lists`,
+  })
+  @OneLines()
+  @IsString({ each: true })
+  @Length(1, MAX_LIST_NAME, { each: true, ...LIST_NAME })
+  @ArrayUnique((name: unknown) => String(name).toLowerCase(), {
+    message: 'Two lists have the same name',
+  })
+  lists?: string[];
+
+  @ApiProperty({
+    required: false,
+    example: 'violet',
+    description: 'The colour of this chat for you. Empty for the usual one.',
+  })
+  @CanBeMissing()
+  @Matches(LOOK, { message: 'There is no such colour' })
+  colour?: string;
+
+  @ApiProperty({ required: false, example: 'dots' })
+  @CanBeMissing()
+  @Matches(LOOK, { message: 'There is no such background' })
+  backdrop?: string;
 }
 
 export class TimerDto {
@@ -196,4 +241,30 @@ export class ReportDto {
   @IsString()
   @MaxLength(300, { message: 'A reason can be up to 300 characters' })
   reason?: string;
+}
+
+export class ListOfChatsDto {
+  @ApiProperty({ example: 'Work' })
+  @OneLine()
+  @IsString()
+  @Length(1, MAX_LIST_NAME, LIST_NAME)
+  name: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'The name it had until now. Leave it out for a new list.',
+  })
+  @CanBeMissing()
+  @OneLine()
+  @IsString()
+  before?: string;
+
+  @ApiProperty({
+    type: [String],
+    description: 'All chats that are on it. With none, the list is deleted.',
+  })
+  @IsArray()
+  @ArrayMaxSize(2000)
+  @IsString({ each: true })
+  rooms: string[];
 }

@@ -1,9 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-/** The sender of messages whose account is gone. Nobody can have this as a username. */
-export const NOBODY = '[deleted]';
-
 @Schema({ _id: false })
 export class MessageImage {
   @Prop({ required: true })
@@ -100,6 +97,63 @@ export class ChatEvent {
   cancelledAt?: Date;
 }
 
+/** Something to do or to bring. */
+@Schema({ _id: false })
+export class ListItem {
+  @Prop({ required: true })
+  id: string;
+
+  @Prop({ required: true })
+  text: string;
+
+  /** Who added it. */
+  @Prop({ required: true })
+  by: string;
+
+  @Prop()
+  doneBy?: string;
+}
+
+/** A list that everyone in the chat ticks off together. Its name is the text of the message. */
+@Schema({ _id: false })
+export class ChatList {
+  @Prop({ type: [SchemaFactory.createForClass(ListItem)], default: [] })
+  items: ListItem[];
+}
+
+@Schema({ _id: false })
+export class Location {
+  @Prop({ required: true })
+  lat: number;
+
+  @Prop({ required: true })
+  lng: number;
+}
+
+export type CallResult = 'answered' | 'declined' | 'missed';
+/** A call that is over. The sender is the person who called. */
+@Schema({ _id: false })
+export class CallRecord {
+  @Prop({ required: true })
+  video: boolean;
+
+  @Prop({ required: true })
+  seconds: number;
+
+  @Prop({ type: String, required: true })
+  result: CallResult;
+}
+
+/** The status that a message answers, as it was then: it is gone after a day. */
+@Schema({ _id: false })
+export class AboutStatus {
+  @Prop({ default: '' })
+  text: string;
+
+  @Prop({ default: false })
+  hasImage: boolean;
+}
+
 @Schema({ _id: false })
 export class Reaction {
   @Prop({ required: true })
@@ -142,6 +196,22 @@ export class Message {
 
   @Prop({ type: SchemaFactory.createForClass(ChatEvent) })
   event?: ChatEvent;
+
+  @Prop({ type: SchemaFactory.createForClass(ChatList) })
+  list?: ChatList;
+
+  @Prop({ type: SchemaFactory.createForClass(Location) })
+  location?: Location;
+
+  /** The username of someone the sender recommends. */
+  @Prop()
+  contact?: string;
+
+  @Prop({ type: SchemaFactory.createForClass(CallRecord) })
+  call?: CallRecord;
+
+  @Prop({ type: SchemaFactory.createForClass(AboutStatus) })
+  about?: AboutStatus;
 
   /** Passed on from another chat. It does not say from where or whom. */
   @Prop()
@@ -211,22 +281,41 @@ MessageSchema.index(
 // To know whether a sticker is still needed.
 MessageSchema.index({ sticker: 1 }, { sparse: true });
 
-/** What a message says in lists and notifications. */
-export const shortText = ({
-  content,
-  voice,
-  file,
-  sticker,
-}: Pick<Message, 'content'> & {
+type Told = Pick<Message, 'content'> & {
   voice?: object | null;
   file?: { name: string } | null;
   sticker?: string | null;
-}) => {
-  if (content) return content;
-  if (voice) return 'Sent a voice message';
-  if (sticker) return 'Sent a sticker';
-  return file ? `Sent ${file.name}` : 'Sent a picture';
+  location?: object | null;
+  contact?: string | object | null;
+  call?: { video: boolean; result: CallResult } | null;
 };
+
+/** What a message without a text is. */
+const whatItIs = (message: Told) => {
+  if (message.voice) return 'a voice message';
+  if (message.sticker) return 'a sticker';
+  if (message.location) return 'a location';
+  if (message.contact) return 'a contact';
+  return 'a picture';
+};
+
+/** What a message says in lists and notifications. */
+export const shortText = (message: Told) => {
+  const { content, call } = message;
+  if (content) return content;
+  if (call) {
+    const kind = call.video ? 'video call' : 'voice call';
+    return call.result === 'answered'
+      ? kind.replace('v', 'V')
+      : `Missed ${kind}`;
+  }
+  return `Sent ${message.file?.name ?? whatItIs(message)}`;
+};
+
+/** The same for the people who look at a report. */
+export const whatItSays = (message: Told) =>
+  message.content ||
+  (message.file?.name ?? whatItIs(message).replace('a', 'A'));
 
 type Files = Pick<Message, 'image' | 'voice' | 'file'>;
 /** Ids of the files that belong to messages, and go when they go. */

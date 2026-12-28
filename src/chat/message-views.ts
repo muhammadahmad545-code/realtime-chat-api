@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { PublicUser, UsersService } from '../users/users.service';
+import { GONE, NOBODY, PublicUser, UsersService } from '../users/users.service';
 import {
   Answer,
+  CallResult,
   ChatEvent,
+  ChatList,
   Message,
   MessageDocument,
-  NOBODY,
   Poll,
 } from './chat.schemas';
 
@@ -23,6 +24,10 @@ export interface Quote {
   hasPoll: boolean;
   hasEvent: boolean;
   hasSticker: boolean;
+  hasList: boolean;
+  hasLocation: boolean;
+  hasContact: boolean;
+  hasCall: boolean;
   /** The name of the document. */
   file: string | null;
   deleted: boolean;
@@ -44,6 +49,16 @@ export interface EventView {
   cancelled: boolean;
 }
 
+export interface ListView {
+  items: {
+    id: string;
+    text: string;
+    by: string;
+    /** Who ticked it off, and what to call them. */
+    done: { username: string; name: string } | null;
+  }[];
+}
+
 export interface MessageView {
   _id: string;
   room: string;
@@ -59,6 +74,13 @@ export interface MessageView {
   sticker: string | null;
   poll: PollView | null;
   event: EventView | null;
+  list: ListView | null;
+  location: { lat: number; lng: number } | null;
+  contact: PublicUser | null;
+  /** A call that is over. */
+  call: { video: boolean; seconds: number; result: CallResult } | null;
+  /** The status that this answers. */
+  about: { text: string; hasImage: boolean } | null;
   forwarded: boolean;
   replyTo: Quote | null;
   mentions: string[];
@@ -90,7 +112,11 @@ export class MessageViews {
       : [];
     const quotes = new Map(quoted.map((message) => [message.id, message]));
     const people = await this.users.publicOf(
-      [...messages, ...quoted].map((message) => message.sender),
+      [...messages, ...quoted].flatMap(({ sender, contact, list }) => [
+        sender,
+        ...(contact ? [contact] : []),
+        ...(list?.items.flatMap(({ doneBy }) => doneBy ?? []) ?? []),
+      ]),
     );
 
     return messages.map((message) => {
@@ -122,6 +148,21 @@ export class MessageViews {
         sticker: message.sticker ?? null,
         poll: message.poll ? count(message.poll) : null,
         event: message.event ? answersTo(message.event) : null,
+        list: message.list ? withNames(message.list, people) : null,
+        location: message.location
+          ? { lat: message.location.lat, lng: message.location.lng }
+          : null,
+        contact: message.contact ? (people.get(message.contact) ?? GONE) : null,
+        call: message.call
+          ? {
+              video: message.call.video,
+              seconds: message.call.seconds,
+              result: message.call.result,
+            }
+          : null,
+        about: message.about
+          ? { text: message.about.text, hasImage: message.about.hasImage }
+          : null,
         forwarded: !!message.forwarded,
         replyTo: quote
           ? {
@@ -134,6 +175,10 @@ export class MessageViews {
               hasPoll: !!quote.poll,
               hasEvent: !!quote.event,
               hasSticker: !!quote.sticker,
+              hasList: !!quote.list,
+              hasLocation: !!quote.location,
+              hasContact: !!quote.contact,
+              hasCall: !!quote.call,
               file: quote.file?.name ?? null,
               deleted: !!quote.deletedAt,
             }
@@ -153,9 +198,19 @@ export class MessageViews {
 }
 
 const nameOf = (username: string, people: Map<string, PublicUser>) =>
-  username === NOBODY
-    ? 'Deleted account'
-    : (people.get(username)?.name ?? username);
+  username === NOBODY ? GONE.name : (people.get(username)?.name ?? username);
+
+const withNames = (
+  { items }: ChatList,
+  people: Map<string, PublicUser>,
+): ListView => ({
+  items: items.map(({ id, text, by, doneBy }) => ({
+    id,
+    text,
+    by,
+    done: doneBy ? { username: doneBy, name: nameOf(doneBy, people) } : null,
+  })),
+});
 
 const count = ({ options, votes, multiple, closedAt }: Poll): PollView => ({
   options: options.map((text, option) => ({

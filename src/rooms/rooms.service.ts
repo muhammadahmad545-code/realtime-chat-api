@@ -78,6 +78,11 @@ export interface RoomSummary extends RoomInfo {
   /** Kept above the other chats. */
   top: boolean;
   favourite: boolean;
+  /** Your own lists that it is on. */
+  lists: string[];
+  /** How this chat looks for you. Empty like your other chats. */
+  colour: string;
+  backdrop: string;
   /** Put aside, apart from the others. */
   archived: boolean;
   /** When a mute of your own ends by itself. */
@@ -108,6 +113,20 @@ const toInfo = (
   keepHours: room.keepHours,
   adminsOnly: !!room.adminsOnly,
   person,
+});
+
+/** What a chat is to one of its members. */
+const yours = (member: Member) => ({
+  role: member.role,
+  notify: member.notify,
+  top: !!member.top,
+  favourite: !!member.favourite,
+  lists: member.lists ?? [],
+  colour: member.colour ?? '',
+  backdrop: member.backdrop ?? '',
+  archived: !!member.archived,
+  quietUntil: member.quietUntil?.toISOString() ?? null,
+  mutedUntil: mutedUntil(member)?.toISOString() ?? null,
 });
 
 /** Whether a chat belongs on this person's list. */
@@ -217,14 +236,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
         const member = byRoom.get(room.name)!;
         return {
           ...toInfo(room, people.get(room.name)),
-          role: member.role,
-          notify: member.notify,
-          top: !!member.top,
-          favourite: !!member.favourite,
-          archived: !!member.archived,
-          quietUntil: member.quietUntil?.toISOString() ?? null,
+          ...yours(member),
           marked: !!member.markedUnread,
-          mutedUntil: mutedUntil(member)?.toISOString() ?? null,
           online: this.live.presence.count(room.name),
           lastMessage: lastByRoom.get(room.name) ?? null,
           ...(await this.unread(member, room.lastMessageId)),
@@ -280,6 +293,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       ...readableBy([member]),
       sender: { $ne: username },
       deletedAt: { $exists: false },
+      // They were part of the others themselves.
+      'call.result': { $nin: ['answered', 'declined'] },
     };
     const after = readUpTo ? { _id: { $gt: readUpTo } } : {};
     const count = (filter: object) =>
@@ -344,13 +359,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       ...toInfo(room, person),
       blocked:
         !!person && (await this.direct.isBlocked(username, person.username)),
-      role: me.role,
-      notify: me.notify,
-      top: !!me.top,
-      favourite: !!me.favourite,
-      archived: !!me.archived,
-      quietUntil: me.quietUntil?.toISOString() ?? null,
-      mutedUntil: mutedUntil(me)?.toISOString() ?? null,
+      ...yours(me),
       members,
     };
   }

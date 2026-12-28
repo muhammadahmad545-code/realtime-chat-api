@@ -33,6 +33,17 @@ export interface PublicUser {
   status: string;
 }
 
+/** The sender of messages whose account is gone. Nobody can have this as a username. */
+export const NOBODY = '[deleted]';
+
+/** Shown in place of someone who deleted their account. */
+export const GONE: PublicUser = {
+  username: NOBODY,
+  name: 'Deleted account',
+  avatar: null,
+  status: '',
+};
+
 export interface Profile extends PublicUser {
   bio: string;
   since: string;

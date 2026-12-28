@@ -8,6 +8,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { randomUUID } from 'crypto';
 import { Model, QueryFilter, Types } from 'mongoose';
 import { containsText, isDuplicateKey, searching } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
@@ -32,23 +33,27 @@ import {
   titleOf,
 } from '../rooms/rooms.schemas';
 import { SavedService } from '../saved/saved.service';
-import { UsersService } from '../users/users.service';
+import { NOBODY, UsersService } from '../users/users.service';
 import { PushService } from '../push/push.service';
 import { CANCELLED, EventNews } from '../events/event-news';
 import { RemindersService } from '../reminders/reminders.service';
 import { inFuture } from '../common/time';
 import {
+  CallRecord,
   ChatEvent,
   filesIn,
+  ListItem,
+  Location,
   Message,
   MessageDocument,
-  NOBODY,
   shortText,
   Vote,
+  whatItSays,
 } from './chat.schemas';
 import { HistoryDto, SendMessageDto, Shared } from './dto/chat.dto';
 import { MessageViews, MessageView } from './message-views';
 import { isInPack } from '../stickers/pack';
+import { StatusesService } from '../statuses/statuses.service';
 import { StickersService } from '../stickers/stickers.service';
 
 const PAGE_SIZE = 50;
@@ -95,6 +100,8 @@ export class ChatService implements OnModuleInit {
   private readonly reportLimit = new RateLimiter(10, 10 * 60_000);
   private readonly changeLimit = new RateLimiter(40, 10_000);
   private readonly everyoneLimit = new RateLimiter(5, 10 * 60_000);
+  /** By message: what is being told about it right now. */
+  private readonly showing = new Map<string, Promise<unknown>>();
 
   constructor(
     @InjectModel(Message.name) private readonly messages: Model<Message>,
@@ -111,6 +118,7 @@ export class ChatService implements OnModuleInit {
     private readonly saved: SavedService,
     private readonly reminders: RemindersService,
     private readonly eventNews: EventNews,
+    private readonly statuses: StatusesService,
     private readonly push: PushService,
     private readonly storage: StorageService,
     private readonly live: LiveService,
@@ -149,14 +157,30 @@ export class ChatService implements OnModuleInit {
     );
     if (!created) return message;
     this.dayLimit.allow(sender);
-
-    this.live.toViewers(dto.room, 'message', message);
-    this.live.toMembers(dto.room, 'room', {
-      name: dto.room,
-      lastMessage: message,
-    });
+    this.showNew(message);
     await this.tellPeople(message, title);
     return message;
+  }
+
+  /** Writes down a call that is over, where both people see it. */
+  async noteCall(caller: string, room: string, call: CallRecord) {
+    const chat = await this.rooms.findOne({ name: room });
+    if (!chat) return;
+    const saved = await this.messages.create({
+      room,
+      sender: caller,
+      call,
+      expiresAt: goneAfter(chat),
+    });
+    const { message, title } = await this.finish(saved);
+    this.showNew(message);
+    if (call.result === 'missed') await this.tellPeople(message, title);
+  }
+
+  private showNew(message: MessageView) {
+    const { room } = message;
+    this.live.toViewers(room, 'message', message);
+    this.live.toMembers(room, 'room', { name: room, lastMessage: message });
   }
 
   /** Sends a copy to another chat. It does not tell who wrote it or where. */
@@ -167,10 +191,10 @@ export class ChatService implements OnModuleInit {
     clientId?: string,
   ): Promise<MessageView> {
     const message = await this.find(username, id);
-    if (message.poll || message.event) {
-      throw new BadRequestException(
-        `${message.poll ? 'A poll' : 'An event'} cannot be forwarded`,
-      );
+    const { poll, event, list, call } = message;
+    if (poll || event || list || call) {
+      const kind = poll ? 'A poll' : event ? 'An event' : list && 'A checklist';
+      throw new BadRequestException(`${kind || 'A call'} cannot be forwarded`);
     }
     return this.send(username, { room, clientId }, message);
   }
@@ -203,11 +227,8 @@ export class ChatService implements OnModuleInit {
     }
     const room = await this.rooms.findOne({ name: dto.room });
     // An event stays until it is over.
-    const expiresAt = room?.keepHours
-      ? new Date(
-          ((event?.endsAt ?? event?.startsAt)?.getTime() ?? Date.now()) +
-            room.keepHours * HOUR_MS,
-        )
+    const expiresAt = room
+      ? goneAfter(room, event?.endsAt ?? event?.startsAt)
       : undefined;
     // Names in a forwarded text were meant for the people of another chat.
     const mentions = from
@@ -221,6 +242,12 @@ export class ChatService implements OnModuleInit {
     ) {
       throw new BadRequestException('You do not have this sticker any more');
     }
+    const contact = dto.contact
+      ? (await this.users.byUsername(dto.contact)).username
+      : from?.contact;
+    const about = dto.statusId
+      ? await this.statuses.quote(sender, dto.room, dto.statusId)
+      : undefined;
     const files = from
       ? await this.copyFiles(from, sender)
       : { ...filesOf(dto), file: await this.documentOf(dto) };
@@ -253,6 +280,12 @@ export class ChatService implements OnModuleInit {
           multiple: !!dto.pollMultiple,
         },
         event,
+        list: dto.listItems && {
+          items: dto.listItems.map((text) => newItem(text, sender)),
+        },
+        location: from ? from.location : locationOf(dto),
+        contact,
+        about,
         forwarded: from ? true : undefined,
       });
     } catch (error) {
@@ -263,9 +296,14 @@ export class ChatService implements OnModuleInit {
       if (twin) return { message: twin, created: false, title: '' };
       throw error;
     }
+    return { ...(await this.finish(saved)), created: true };
+  }
 
+  /** Makes a saved message the newest one of its chat. */
+  private async finish(saved: MessageDocument) {
+    const { room, sender } = saved;
     const before = await this.rooms.findOneAndUpdate(
-      { name: dto.room, closing: { $ne: true } },
+      { name: room, closing: { $ne: true } },
       { $max: { lastMessageId: saved._id } },
       { returnDocument: 'before' },
     );
@@ -275,11 +313,13 @@ export class ChatService implements OnModuleInit {
       await this.removeFiles(saved);
       throw new NotFoundException(NO_ROOM);
     }
-    if (isDirect(dto.room) && !before.lastMessageId) {
-      await this.direct.updateOnline(dto.room, sender);
+    if (isDirect(room)) {
+      if (!before.lastMessageId) await this.direct.updateOnline(room, sender);
+      // Someone who only calls has not written.
+      if (!saved.call) await this.statuses.wrote(sender, room);
     }
     const [message] = await this.views.present([saved]);
-    return { message, created: true, title: titleOf(before) };
+    return { message, title: titleOf(before) };
   }
 
   private async copyFiles({ image, voice, file }: Message, owner: string) {
@@ -375,16 +415,17 @@ export class ChatService implements OnModuleInit {
     if (message.sender !== username) {
       throw new ForbiddenException('You can only edit your own messages');
     }
-    const { poll, event, voice, sticker, forwarded } = message;
-    if (poll || event || voice || sticker || forwarded) {
+    const { image, file, content: before, forwarded } = message;
+    const isText = !!(before || image || file);
+    if (forwarded || message.poll || message.event || message.list || !isText) {
       // People already answered this question, or it is not your own text.
       throw new BadRequestException('This message cannot be edited');
     }
     const content = tidy(text);
-    if (!content && !message.image && !message.file) {
+    if (!content && !image && !file) {
       throw new BadRequestException('A message cannot be empty');
     }
-    if (content === message.content) return this.showChange(message, 'members');
+    if (content === before) return this.showChange(message, 'members');
     const mentions = await this.mentionsIn(message.room, content);
     const everyone = callsEveryone(content, message.room, role);
     // Not when it was deleted in the meantime.
@@ -426,6 +467,11 @@ export class ChatService implements OnModuleInit {
       sticker: undefined,
       poll: undefined,
       event: undefined,
+      list: undefined,
+      location: undefined,
+      contact: undefined,
+      call: undefined,
+      about: undefined,
       forwarded: undefined,
       reactions: undefined,
       mentions: undefined,
@@ -824,7 +870,13 @@ export class ChatService implements OnModuleInit {
       { room, username },
       {
         $max: { clearedUpTo: upTo, hiddenUpTo: upTo },
-        $unset: { top: 1, favourite: 1, archived: 1, markedUnread: 1 },
+        $unset: {
+          top: 1,
+          favourite: 1,
+          archived: 1,
+          markedUnread: 1,
+          lists: 1,
+        },
       },
     );
     await Promise.all([
@@ -908,6 +960,18 @@ export class ChatService implements OnModuleInit {
       { 'event.answers.username': username },
       { $pull: { 'event.answers': { username } } },
     );
+    for (const part of ['by', 'doneBy']) {
+      const field = `list.items.${part}`;
+      await this.messages.updateMany(
+        { [field]: username },
+        { $set: { [`list.items.$[mine].${part}`]: NOBODY } },
+        { arrayFilters: [{ [`mine.${part}`]: username }] },
+      );
+    }
+    await this.messages.updateMany(
+      { contact: username },
+      { $set: { contact: NOBODY } },
+    );
     await this.reports.deleteMany({
       $or: [{ from: username }, { author: username }],
     });
@@ -954,7 +1018,25 @@ export class ChatService implements OnModuleInit {
   }
 
   async showChange(message: MessageDocument, to: 'members' | 'viewers') {
-    const [view] = await this.views.present([message]);
+    const before = this.showing.get(message.id);
+    const now = this.showNewest(message, to, before);
+    this.showing.set(message.id, now);
+    try {
+      return await now;
+    } finally {
+      if (this.showing.get(message.id) === now) this.showing.delete(message.id);
+    }
+  }
+
+  /** One after the other: when two people vote at once, the older view never comes last. */
+  private async showNewest(
+    message: MessageDocument,
+    to: 'members' | 'viewers',
+    before?: Promise<unknown>,
+  ) {
+    await before?.catch(() => {});
+    const newest = await this.messages.findById(message._id);
+    const [view] = await this.views.present([newest ?? message]);
     // Room lists show the last message, so they must hear about new text too.
     if (to === 'members') {
       this.live.toMembers(message.room, 'message:update', view);
@@ -975,9 +1057,11 @@ export class ChatService implements OnModuleInit {
   }
 }
 
-/** In the text, or in the name of the document. */
+/** In the text, in the name of the document, or on the checklist. */
 const says = (text: string) => ({
-  $or: [{ content: containsText(text) }, { 'file.name': containsText(text) }],
+  $or: ['content', 'file.name', 'list.items.text'].map((where) => ({
+    [where]: containsText(text),
+  })),
 });
 
 const called = (names: string[]) => ({
@@ -1004,41 +1088,42 @@ function eventOf(
   };
 }
 
-/** A text and/or a picture or document, a poll or event with its name, or a recording or sticker. */
+/**
+ * A text and/or a picture or document. Everything else is sent on its own, some of it with
+ * a text that says what it is.
+ */
 function checkContent(content: string, dto: SendMessageDto) {
   const about = dto.eventPlace ?? dto.eventMinutes;
   if (about !== undefined && !dto.eventAt) {
     throw new BadRequestException('Choose a date and a time');
   }
-  const extras = [
-    dto.imageId,
-    dto.fileId,
-    dto.voiceId,
-    dto.sticker,
-    dto.pollOptions,
-    dto.eventAt,
-  ].filter((extra) => extra !== undefined).length;
-  if (dto.sticker !== undefined) {
-    if (content || extras > 1) {
-      throw new BadRequestException('A sticker is sent on its own');
+  if ((dto.lat === undefined) !== (dto.lng === undefined)) {
+    throw new BadRequestException('A location has a latitude and a longitude');
+  }
+  if (dto.voiceId && !dto.voiceSeconds) {
+    throw new BadRequestException('Say how long the recording is');
+  }
+  const alone: { given: unknown; what: string; needs?: string }[] = [
+    { given: dto.sticker, what: 'A sticker' },
+    { given: dto.voiceId, what: 'A voice message' },
+    { given: dto.lat, what: 'A location' },
+    { given: dto.contact, what: 'A contact' },
+    { given: dto.eventAt, what: 'An event', needs: 'a name' },
+    { given: dto.pollOptions, what: 'A poll', needs: 'a question' },
+    { given: dto.listItems, what: 'A checklist', needs: 'a name' },
+  ].filter(({ given }) => given !== undefined);
+  if (alone.length) {
+    const [{ what, needs }] = alone;
+    if (needs && !content) {
+      throw new BadRequestException(`${what} needs ${needs}`);
     }
-  } else if (dto.voiceId) {
-    if (!dto.voiceSeconds || content || extras > 1) {
-      throw new BadRequestException('A voice message is sent on its own');
-    }
-  } else if (dto.eventAt) {
-    if (!content) throw new BadRequestException('An event needs a name');
-    if (extras > 1) {
-      throw new BadRequestException('An event is sent on its own');
-    }
-  } else if (dto.pollOptions) {
-    if (!content) throw new BadRequestException('A poll needs a question');
-    if (extras > 1) {
-      throw new BadRequestException('A poll is sent on its own');
+    const more = alone.length > 1 || dto.imageId || dto.fileId;
+    if (more || (content && !needs)) {
+      throw new BadRequestException(`${what} is sent on its own`);
     }
   } else if (dto.imageId && dto.fileId) {
     throw new BadRequestException('Send the picture and the document apart');
-  } else if (!content && !extras) {
+  } else if (!content && !dto.imageId && !dto.fileId) {
     throw new BadRequestException('Write a message or add a picture');
   }
 }
@@ -1052,11 +1137,21 @@ const filesOf = (dto: SendMessageDto): Pick<Message, 'image' | 'voice'> => ({
     : undefined,
 });
 
-const whatItSays = ({ content, voice, file, sticker }: Message) => {
-  if (content) return content;
-  if (voice) return 'A voice message';
-  return file?.name ?? (sticker ? 'A sticker' : 'A picture');
-};
+export const newItem = (text: string, by: string): ListItem => ({
+  id: randomUUID(),
+  text,
+  by,
+});
+
+/** Five decimals are about one metre. More would only pretend to be exact. */
+const locationOf = ({ lat, lng }: SendMessageDto): Location | undefined =>
+  lat === undefined || lng === undefined
+    ? undefined
+    : { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) };
+
+/** In a chat where messages disappear: when one from now, or about that moment, does. */
+const goneAfter = ({ keepHours }: Room, moment = new Date()) =>
+  keepHours ? new Date(moment.getTime() + keepHours * HOUR_MS) : undefined;
 
 /** Only the people who run a room may call everybody in it. */
 const callsEveryone = (content: string, room: string, role: Role) =>

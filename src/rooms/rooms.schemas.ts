@@ -23,6 +23,8 @@ export const KEEP_HOURS = [0, 24, 7 * 24, 30 * 24];
 
 /** Names of conversations between two people. The names of groups have no dot. */
 export const DIRECT_PREFIX = 'dm.';
+/** The same, for looking them up. */
+export const DIRECT_NAME = /^dm\./;
 export const isDirect = (room: string) => room.startsWith(DIRECT_PREFIX);
 
 @Schema({ collection: 'rooms', versionKey: false })
@@ -119,6 +121,21 @@ export class Member {
   /** Among the chats they look at most. */
   @Prop()
   favourite?: boolean;
+
+  /** The names of their own lists that this chat is on, such as "Work". */
+  @Prop({ type: [String], default: undefined })
+  lists?: string[];
+
+  /** How they want this chat to look, where it differs from their other chats. */
+  @Prop()
+  colour?: string;
+
+  @Prop()
+  backdrop?: string;
+
+  /** In a direct conversation: they have written to the other person. */
+  @Prop()
+  wrote?: boolean;
 
   /** Muted until then; after that `notifyAfter` counts again. */
   @Prop({ type: Date })

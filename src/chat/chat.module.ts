@@ -16,6 +16,12 @@ import { ClockService } from '../later/clock.service';
 import { LaterController } from '../later/later.controller';
 import { Later, LaterSchema } from '../later/later.schema';
 import { LaterService } from '../later/later.service';
+import { CallsService } from '../calls/calls.service';
+import { ListsController } from '../lists/lists.controller';
+import { ListsService } from '../lists/lists.service';
+import { Status, StatusSchema } from '../statuses/status.schema';
+import { StatusesController } from '../statuses/statuses.controller';
+import { StatusesService } from '../statuses/statuses.service';
 import { MembersService } from '../rooms/members.service';
 import { RoomsController } from '../rooms/rooms.controller';
 import {
@@ -66,6 +72,7 @@ import { MessageViews } from './message-views';
       { name: Later.name, schema: LaterSchema },
       { name: Reminder.name, schema: ReminderSchema },
       { name: Sticker.name, schema: StickerSchema },
+      { name: Status.name, schema: StatusSchema },
     ]),
     AuthModule,
     ImagesModule,
@@ -83,6 +90,8 @@ import { MessageViews } from './message-views';
     EventsController,
     PushController,
     StickersController,
+    ListsController,
+    StatusesController,
   ],
   providers: [
     MessageViews,
@@ -97,6 +106,9 @@ import { MessageViews } from './message-views';
     RemindersService,
     EventNews,
     EventsService,
+    ListsService,
+    StatusesService,
+    CallsService,
     ClockService,
     ChatGateway,
   ],

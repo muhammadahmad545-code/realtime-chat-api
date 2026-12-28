@@ -61,6 +61,10 @@ export class LiveService {
     this.server.to(user(username)).emit(event, data);
   }
 
+  toConnection(id: string, event: string, data: object) {
+    this.server.to(id).emit(event, data);
+  }
+
   /** Each connection gets it once, even when it is in several of the rooms. */
   toUserAndRooms(
     username: string,

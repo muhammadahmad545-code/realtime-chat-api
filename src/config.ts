@@ -15,8 +15,16 @@ export interface AppConfig {
   authAttempts: number;
   /** Requests allowed per address and endpoint, every minute. */
   requestsPerMinute: number;
+  /** What helps two browsers find a way to each other for a call. */
+  callServers: CallServer[];
   /** How big the database may get. 0 when there is no limit. */
   storageMb: number;
+}
+
+export interface CallServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
@@ -34,6 +42,36 @@ function wholeNumber(
     throw new Error(`${name} must be a whole number of at least ${min}`);
   }
   return value;
+}
+
+const listOf = (text: string) =>
+  text
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+/** Free, and they only tell a browser its own address. */
+const PUBLIC_STUN =
+  'stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302';
+
+function callServers(env: NodeJS.ProcessEnv): CallServer[] {
+  const stun = listOf(env.STUN_URLS ?? PUBLIC_STUN);
+  const turn = listOf(env.TURN_URLS ?? '');
+  if (turn.length && !(env.TURN_USERNAME && env.TURN_PASSWORD)) {
+    throw new Error('TURN_URLS also needs TURN_USERNAME and TURN_PASSWORD');
+  }
+  return [
+    ...(stun.length ? [{ urls: stun }] : []),
+    ...(turn.length
+      ? [
+          {
+            urls: turn,
+            username: env.TURN_USERNAME,
+            credential: env.TURN_PASSWORD,
+          },
+        ]
+      : []),
+  ];
 }
 
 /** These two are separate because the rate limit decorator cannot use injected settings. */
@@ -65,13 +103,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mongoUri: env.MONGODB_URI || 'mongodb://localhost:27017/realtime-chat',
     jwtSecret,
     sessionSeconds: wholeNumber(env, 'SESSION_HOURS', 168, 1) * 3600,
-    clientOrigins: (env.CLIENT_URL || 'http://localhost:3001')
-      .split(',')
-      .map((origin) => origin.trim().replace(/\/$/, ''))
-      .filter(Boolean),
+    clientOrigins: listOf(env.CLIENT_URL || 'http://localhost:3001').map(
+      (origin) => origin.replace(/\/$/, ''),
+    ),
     trustProxy: wholeNumber(env, 'TRUST_PROXY', 0, 0),
     authAttempts: loadAuthAttempts(env),
     requestsPerMinute: loadRequestsPerMinute(env),
+    callServers: callServers(env),
     storageMb: wholeNumber(env, 'STORAGE_MB', 512, 0),
   };
 }

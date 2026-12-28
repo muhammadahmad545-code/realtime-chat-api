@@ -9,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { NOBODY } from '../chat/chat.schemas';
 import { isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { LiveService } from '../live/live.service';
@@ -21,16 +20,8 @@ import {
   RoomDocument,
   titleOf,
 } from '../rooms/rooms.schemas';
-import { PublicUser, UsersService } from '../users/users.service';
+import { GONE, NOBODY, PublicUser, UsersService } from '../users/users.service';
 import { Block } from './block.schema';
-
-/** Shown in place of someone who deleted their account. */
-const GONE: PublicUser = {
-  username: NOBODY,
-  name: 'Deleted account',
-  avatar: null,
-  status: '',
-};
 
 /** How a list names the chat that something is from. */
 export interface ChatName {
@@ -208,6 +199,12 @@ export class DirectService implements OnModuleInit {
     );
   }
 
+  /** The username of the other person in each conversation. */
+  async othersIn(names: string[], me: string): Promise<Map<string, string>> {
+    const rooms = await this.rooms.find({ name: { $in: names } });
+    return new Map(rooms.map((room) => [room.name, otherOf(room, me)]));
+  }
+
   /** What to call these chats when `me` sees them. */
   async chatsCalled(names: string[], me: string) {
     const rooms = await this.rooms.find({ name: { $in: names } });
@@ -257,11 +254,12 @@ export class DirectService implements OnModuleInit {
     return username;
   }
 
-  async unblock(me: string, other: string) {
+  async unblock(me: string, other: string): Promise<string> {
     const { username } = await this.users.byUsername(other);
     await this.blocks.deleteOne({ by: me, username });
     this.live.toUser(me, 'blocked', { username, blocked: false });
     await this.updateOnlineWith(me, username);
+    return username;
   }
 
   async blockedBy(me: string): Promise<PublicUser[]> {
@@ -285,7 +283,8 @@ export class DirectService implements OnModuleInit {
     if (room) await this.updateOnline(room.name, me);
   }
 
-  private async otherIn(name: string, me: string) {
+  /** Who a conversation is with. In your notes to yourself that is you. */
+  async otherIn(name: string, me: string) {
     const room = await this.rooms.findOne({ name });
     return room ? otherOf(room, me) : NOBODY;
   }

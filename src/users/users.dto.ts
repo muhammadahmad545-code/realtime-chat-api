@@ -2,21 +2,24 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsString, MaxLength } from 'class-validator';
 import { CanBeMissing } from '../common/missing';
-import { tidy } from '../common/text';
+import { oneLine, tidy } from '../common/text';
 
 export const Trim = () =>
   Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? tidy(value) : value,
   );
 
-/** One line: no line breaks, no invisible characters that turn text around. */
 export const OneLine = () =>
   Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string'
-      ? tidy(
-          value
-            .replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu, ' ')
-            .replace(/\s+/g, ' '),
+    typeof value === 'string' ? oneLine(value) : value,
+  );
+
+/** Every text in it as one line, without spaces around it. */
+export const OneLines = () =>
+  Transform(({ value }: { value: unknown }) =>
+    Array.isArray(value)
+      ? value.map((text: unknown) =>
+          typeof text === 'string' ? oneLine(text) : text,
         )
       : value,
   );

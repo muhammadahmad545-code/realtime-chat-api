@@ -32,6 +32,8 @@ export interface Note {
   tag: string;
   /** The page it opens. */
   url: string;
+  /** For how many seconds it is worth knowing. A day if nothing is said. */
+  keep?: number;
 }
 
 /** Notifications for browsers in which the website is closed. */
@@ -213,7 +215,7 @@ export class PushService implements OnModuleInit {
           publicKey: this.keys.publicKey,
           privateKey: this.keys.privateKey,
         },
-        TTL: KEEP_SECONDS,
+        TTL: note.keep ?? KEEP_SECONDS,
         urgency: 'high',
         // Only the newest of each chat waits for a phone that is off.
         topic: createHash('sha256')

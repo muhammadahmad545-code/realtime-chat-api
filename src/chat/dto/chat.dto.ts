@@ -8,7 +8,10 @@ import {
   IsIn,
   IsInt,
   IsISO8601,
+  IsLatitude,
+  IsLongitude,
   IsMongoId,
+  IsNumber,
   IsString,
   IsUUID,
   Length,
@@ -16,16 +19,16 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
 import { CanBeMissing } from '../../common/missing';
 import { IsEmoji } from '../../common/emoji';
-import { tidy } from '../../common/text';
 import { RoomDto } from '../../rooms/rooms.dto';
-import { OneLine, Trim } from '../../users/users.dto';
+import { OneLine, OneLines, Trim } from '../../users/users.dto';
 
 /** Five minutes. */
 export const MAX_VOICE_SECONDS = 300;
 export const MAX_POLL_OPTIONS = 10;
+export const MAX_LIST_ITEMS = 50;
+const LIST_ITEM_LENGTH = 'Each thing on it needs 1 to 120 characters';
 
 export class SendMessageDto extends RoomDto {
   @ApiProperty({ example: 'Hello everyone', required: false, maxLength: 2000 })
@@ -103,13 +106,7 @@ export class SendMessageDto extends RoomDto {
   @ArrayMaxSize(MAX_POLL_OPTIONS, {
     message: `A poll can have up to ${MAX_POLL_OPTIONS} answers`,
   })
-  @Transform(({ value }: { value: unknown }) =>
-    Array.isArray(value)
-      ? value.map((text: unknown) =>
-          typeof text === 'string' ? tidy(text) : text,
-        )
-      : value,
-  )
+  @OneLines()
   @IsString({ each: true })
   @Length(1, 80, {
     each: true,
@@ -151,6 +148,57 @@ export class SendMessageDto extends RoomDto {
   @IsString()
   @MaxLength(500, { message: 'The place can be up to 500 characters' })
   eventPlace?: string;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description:
+      'Makes this a list that everyone ticks off together; `content` is its name',
+  })
+  @CanBeMissing()
+  @IsArray()
+  @ArrayMinSize(1, { message: 'A checklist needs something on it' })
+  @ArrayMaxSize(MAX_LIST_ITEMS, {
+    message: `A checklist can have up to ${MAX_LIST_ITEMS} things on it`,
+  })
+  @OneLines()
+  @IsString({ each: true })
+  @Length(1, 120, { each: true, message: LIST_ITEM_LENGTH })
+  listItems?: string[];
+
+  @ApiProperty({
+    required: false,
+    example: 31.5204,
+    description: 'Makes this a location, together with `lng`',
+  })
+  @CanBeMissing()
+  @IsLatitude()
+  @IsNumber()
+  lat?: number;
+
+  @ApiProperty({ required: false, example: 74.3587 })
+  @CanBeMissing()
+  @IsLongitude()
+  @IsNumber()
+  lng?: number;
+
+  @ApiProperty({
+    required: false,
+    description: 'The username of someone whose contact you send',
+  })
+  @CanBeMissing()
+  @IsString()
+  @Length(1, 100)
+  contact?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Id of the status this answers. Only in your conversation with its owner.',
+  })
+  @CanBeMissing()
+  @IsMongoId()
+  statusId?: string;
 
   @ApiProperty({
     required: false,
@@ -211,6 +259,25 @@ export class VoteDto {
   @IsInt({ each: true })
   @Min(0, { each: true })
   options: number[];
+}
+
+export class ListItemDto {
+  @ApiProperty({ maxLength: 120 })
+  @OneLine()
+  @IsString()
+  @Length(1, 120, { message: LIST_ITEM_LENGTH })
+  text: string;
+}
+
+export class ListItemIdDto extends MessageIdDto {
+  @IsUUID()
+  item: string;
+}
+
+export class DoneDto {
+  @ApiProperty({ description: 'false puts it back on the list' })
+  @IsBoolean()
+  done: boolean;
 }
 
 export class ForwardDto extends RoomDto {

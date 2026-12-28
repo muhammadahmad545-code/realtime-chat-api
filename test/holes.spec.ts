@@ -49,6 +49,24 @@ describe('holes that were closed', () => {
     (await as(from, 'post', '/direct', { username: to.username })).body
       .name as string;
 
+  it('conversations with strangers do not use up someone’s places in groups', async () => {
+    const { username } = chat.cat;
+    const inMany = (name: (n: number) => string) =>
+      model<Member>(Member.name).insertMany(
+        Array.from({ length: 200 }, (_, n) => ({
+          room: name(n),
+          username,
+          role: 'member',
+        })),
+      );
+    await makeRoom('second');
+    await inMany((n) => `dm.${n.toString(16).padStart(24, '0')}`);
+    await as(chat.cat, 'post', '/rooms/second/join').expect(204);
+    await inMany((n) => `group-${n}`);
+    await makeRoom('third');
+    await as(chat.cat, 'post', '/rooms/third/join').expect(409);
+  });
+
   it('ends requests that never send what they announced', async () => {
     const normal = { ...pace };
     Object.assign(pace, { lookEvery: 200, small: 300 });
