@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, IntersectionType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -8,7 +8,6 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
-  IsISO8601,
   IsLatitude,
   IsLongitude,
   IsMongoId,
@@ -21,50 +20,40 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { CanBeMissing } from '../../common/missing';
 import { IsEmoji } from '../../common/emoji';
 import { GAMES } from '../../games/rules';
 import type { GameKind } from '../../games/rules';
 import { RoomDto } from '../../rooms/rooms.dto';
-import { OneLine, OneLines, Trim } from '../../users/users.dto';
+import {
+  CanBeMissing,
+  OneLine,
+  OneLines,
+  Trim,
+  PictureDto,
+  IsMoment,
+  MAX_TEXT,
+} from '../../common/rules';
 
 /** Five minutes. */
-export const MAX_VOICE_SECONDS = 300;
-export const MAX_POLL_OPTIONS = 10;
+const MAX_VOICE_SECONDS = 300;
+const MAX_POLL_OPTIONS = 10;
 export const MAX_LIST_ITEMS = 50;
 const MAX_BILL_PEOPLE = 50;
 const MAX_PAGE = 100;
 export const MAX_EVENT_MINUTES = 7 * 24 * 60;
-const LIST_ITEM_LENGTH = 'Each thing on it needs 1 to 120 characters';
+const TOO_LONG = `Messages can be up to ${MAX_TEXT} characters`;
+export const LIST_ITEM_LENGTH = 'Each thing on it needs 1 to 120 characters';
 
-export class SendMessageDto extends RoomDto {
-  @ApiProperty({ example: 'Hello everyone', required: false, maxLength: 2000 })
-  @CanBeMissing()
-  @IsString()
-  @MaxLength(2000, { message: 'Messages can be up to 2000 characters' })
-  content?: string;
-
+export class SendMessageDto extends IntersectionType(RoomDto, PictureDto) {
   @ApiProperty({
+    example: 'Hello everyone',
     required: false,
-    description: 'Id of a picture sent to POST /chat/images just before',
+    maxLength: MAX_TEXT,
   })
   @CanBeMissing()
-  @IsUUID()
-  imageId?: string;
-
-  @ApiProperty({ required: false, description: 'Picture width in pixels' })
-  @CanBeMissing()
-  @IsInt()
-  @Min(1)
-  @Max(20_000)
-  imageWidth?: number;
-
-  @ApiProperty({ required: false, description: 'Picture height in pixels' })
-  @CanBeMissing()
-  @IsInt()
-  @Min(1)
-  @Max(20_000)
-  imageHeight?: number;
+  @IsString()
+  @MaxLength(MAX_TEXT, { message: TOO_LONG })
+  content?: string;
 
   @ApiProperty({
     required: false,
@@ -135,7 +124,7 @@ export class SendMessageDto extends RoomDto {
     description: 'Makes this an event that starts then; `content` is its name',
   })
   @CanBeMissing()
-  @IsISO8601({ strict: true }, { message: 'Choose a date and a time' })
+  @IsMoment()
   eventAt?: string;
 
   @ApiProperty({ required: false, description: 'How long the event takes' })
@@ -286,15 +275,10 @@ export class SendMessageDto extends RoomDto {
   replyTo?: string;
 }
 
-export class MessageIdDto {
-  @IsMongoId()
-  id: string;
-}
-
 export class EditMessageDto {
-  @ApiProperty({ maxLength: 2000 })
+  @ApiProperty({ maxLength: MAX_TEXT })
   @IsString()
-  @MaxLength(2000, { message: 'Messages can be up to 2000 characters' })
+  @MaxLength(MAX_TEXT, { message: TOO_LONG })
   content: string;
 }
 
@@ -329,25 +313,6 @@ export class VoteDto {
   options: number[];
 }
 
-export class ListItemDto {
-  @ApiProperty({ maxLength: 120 })
-  @OneLine()
-  @IsString()
-  @Length(1, 120, { message: LIST_ITEM_LENGTH })
-  text: string;
-}
-
-export class ListItemIdDto extends MessageIdDto {
-  @IsUUID()
-  item: string;
-}
-
-export class DoneDto {
-  @ApiProperty({ description: 'false puts it back on the list' })
-  @IsBoolean()
-  done: boolean;
-}
-
 export class ForwardDto extends RoomDto {
   @ApiProperty({ required: false, description: 'Like when sending a message' })
   @CanBeMissing()
@@ -363,7 +328,7 @@ export class SearchMessagesDto {
   q: string;
 }
 
-export const SHARED = ['pictures', 'files', 'links', 'recordings'] as const;
+const SHARED = ['pictures', 'files', 'links', 'recordings'] as const;
 export type Shared = (typeof SHARED)[number];
 
 export class SharedDto {

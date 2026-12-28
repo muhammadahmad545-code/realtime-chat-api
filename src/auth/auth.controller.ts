@@ -12,15 +12,9 @@ import {
   UploadedFile,
   UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiConsumes,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { loadAuthAttempts } from '../config';
 import { FileUpload } from '../images/upload';
 import { UserDocument } from '../users/user.schema';
 import { toProfile, UsersService } from '../users/users.service';
@@ -33,12 +27,9 @@ import {
   RecoverDto,
   RegisterDto,
 } from './auth.dto';
-import { AuthGuard, CurrentSession, CurrentUser } from './auth.guard';
+import { CurrentSession, CurrentUser, NeedsSignIn } from './auth.guard';
 import { AuthService, Session } from './auth.service';
-
-/** Slows down password guessing and mass sign-ups. */
-export const LimitAttempts = () =>
-  Throttle({ default: { ttl: 15 * 60_000, limit: () => loadAuthAttempts() } });
+import { LimitAttempts } from './limit-attempts';
 
 @ApiTags('Account')
 @Controller('auth')
@@ -97,8 +88,7 @@ export class AuthController {
   }
 
   @Get('me')
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'The signed-in user' })
   me(@CurrentUser() user: UserDocument) {
     return toProfile(user);
@@ -106,8 +96,7 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(204)
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Sign out: the token stops working' })
   logout(@CurrentSession() { id, user }: Session) {
     return this.auth.endSession(user.id, id);
@@ -116,8 +105,7 @@ export class AuthController {
   @Post('password')
   @HttpCode(204)
   @LimitAttempts()
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Change your password; other devices sign out' })
   password(@CurrentSession() session: Session, @Body() dto: ChangePasswordDto) {
     return this.auth.changePassword(session, dto);
@@ -126,8 +114,7 @@ export class AuthController {
   @Post('recovery-code')
   @HttpCode(200)
   @LimitAttempts()
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({
     summary: 'Get a new recovery code; the old one stops working',
   })
@@ -136,8 +123,7 @@ export class AuthController {
   }
 
   @Get('two-step')
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Is a code from an authenticator app needed?' })
   async twoStep(@CurrentUser() user: UserDocument) {
     return { on: await this.users.usesTwoSteps(user.id) };
@@ -146,8 +132,7 @@ export class AuthController {
   @Post('two-step')
   @HttpCode(200)
   @LimitAttempts()
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Get a secret for your authenticator app' })
   startTwoStep(@CurrentUser() user: UserDocument, @Body() dto: ConfirmDto) {
     return this.auth.startTwoStep(user, dto.password);
@@ -156,8 +141,7 @@ export class AuthController {
   @Post('two-step/confirm')
   @HttpCode(204)
   @LimitAttempts()
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Turn it on with the first code' })
   confirmTwoStep(@CurrentUser() user: UserDocument, @Body() dto: CodeDto) {
     return this.auth.confirmTwoStep(user, dto.code);
@@ -166,16 +150,14 @@ export class AuthController {
   @Post('two-step/off')
   @HttpCode(204)
   @LimitAttempts()
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Turn it off again' })
   stopTwoStep(@CurrentUser() user: UserDocument, @Body() dto: ConfirmDto) {
     return this.auth.stopTwoStep(user, dto.password);
   }
 
   @Get('sessions')
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Where you are signed in' })
   sessions(@CurrentSession() session: Session) {
     return this.auth.sessions(session);
@@ -183,8 +165,7 @@ export class AuthController {
 
   @Delete('sessions')
   @HttpCode(204)
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Sign out everywhere else' })
   endOthers(@CurrentSession() { id, user }: Session) {
     return this.auth.endSessions(user.id, id);
@@ -192,8 +173,7 @@ export class AuthController {
 
   @Delete('sessions/:id')
   @HttpCode(204)
-  @ApiBearerAuth()
-  @UseGuards(AuthGuard)
+  @NeedsSignIn()
   @ApiOperation({ summary: 'Sign out one device' })
   endOne(
     @CurrentUser() user: UserDocument,

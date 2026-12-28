@@ -90,7 +90,7 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /** False when they already have an open invitation to this group. */
-  async invite(to: string, room: string, from: string): Promise<boolean> {
+  async invite(to: string, room: string, from: string) {
     try {
       const [people, group] = await Promise.all([
         this.users.publicOf([from]),
@@ -104,10 +104,9 @@ export class NotificationsService implements OnModuleInit {
           body: 'Open Activity to answer',
         },
       );
-      return true;
     } catch (error) {
-      if (isDuplicateKey(error)) return false;
-      throw error;
+      // They have an invitation to this group already.
+      if (!isDuplicateKey(error)) throw error;
     }
   }
 
@@ -232,6 +231,9 @@ export class NotificationsService implements OnModuleInit {
     }));
   }
 }
+
+/** A newer notification of the same chat takes the place of the one before. */
+export const tagOf = (room: string) => `chat:${room}`;
 
 /** The page of the website that shows a message. */
 export const linkTo = (room: string, messageId: string) =>

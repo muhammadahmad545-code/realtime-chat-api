@@ -43,8 +43,7 @@ export class StickersService implements OnModuleInit {
       throw new BadRequestException('A sticker can be up to 400 KB');
     }
     await this.needPlace(username);
-    const id = await this.images.upload(data, username);
-    await this.images.claim(id, username);
+    const id = await this.images.uploadToKeep(data, username);
     await this.stickers.create({ username, image: id });
     await this.mustFit(username, id);
     this.live.toUser(username, 'stickers');

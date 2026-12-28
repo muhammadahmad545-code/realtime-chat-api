@@ -6,34 +6,17 @@ import {
   Param,
   Post,
   Put,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiProperty,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { IsIn } from 'class-validator';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import { ANSWERS, Answer } from '../chat/chat.schemas';
-import { MessageIdDto } from '../chat/dto/chat.dto';
-import { CanBeMissing } from '../common/missing';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { RoomDto } from '../rooms/rooms.dto';
 import { EventsService } from './events.service';
-
-class AnswerDto {
-  @ApiProperty({ enum: ANSWERS, required: false })
-  @CanBeMissing()
-  @IsIn(ANSWERS)
-  answer?: Answer;
-}
+import { IdDto } from '../common/rules';
+import { AnswerDto } from './events.dto';
 
 @ApiTags('Events')
-@ApiBearerAuth()
 @Controller()
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class EventsController {
   constructor(private readonly events: EventsService) {}
 
@@ -55,7 +38,7 @@ export class EventsController {
   })
   answer(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Body() { answer }: AnswerDto,
   ) {
     return this.events.answer(me, id, answer);
@@ -64,7 +47,7 @@ export class EventsController {
   @Post('events/:id/cancel')
   @HttpCode(200)
   @ApiOperation({ summary: 'Cancel an event (whoever made it, or admins)' })
-  cancel(@Me() me: string, @Param() { id }: MessageIdDto) {
+  cancel(@Me() me: string, @Param() { id }: IdDto) {
     return this.events.cancel(me, id);
   }
 }

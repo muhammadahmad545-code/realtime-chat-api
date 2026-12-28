@@ -29,6 +29,7 @@ import {
   MessageDocument,
   shortText,
   Vote,
+  NOT_DELETED,
 } from './chat.schemas';
 import { SendMessageDto } from './dto/chat.dto';
 import {
@@ -168,7 +169,7 @@ export class ChatService {
       (await this.messages.exists({
         _id: new Types.ObjectId(dto.replyTo),
         room: dto.room,
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
       }));
     if (dto.once || dto.game) await this.needPartner(dto, sender);
     const bill = await this.billOf(dto, sender);
@@ -456,7 +457,7 @@ export class ChatService {
     const changed = await this.messages.findOneAndUpdate(
       {
         _id: message._id,
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
         ...(on && { [`reactions.${MAX_REACTIONS - 1}`]: { $exists: false } }),
       },
       on
@@ -486,7 +487,7 @@ export class ChatService {
     const changed = await this.messages.findOneAndUpdate(
       {
         _id: message._id,
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
         'poll.closedAt': { $exists: false },
       },
       replaceMine('poll.votes', username, mine),

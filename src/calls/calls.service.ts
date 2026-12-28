@@ -19,6 +19,7 @@ import { PushService } from '../push/push.service';
 import { MembersService } from '../rooms/members.service';
 import { isDirect } from '../rooms/rooms.schemas';
 import { PublicUser, UsersService } from '../users/users.service';
+import { tagOf } from '../notifications/notifications.service';
 
 interface Side {
   username: string;
@@ -300,7 +301,7 @@ const ringing = (
 
 /** Old news a minute later, when a phone that was off comes back. */
 const noteOf = (room: string) => ({
-  tag: `chat:${room}`,
+  tag: tagOf(room),
   url: `/chat/${room}`,
   keep: RING_SECONDS,
 });

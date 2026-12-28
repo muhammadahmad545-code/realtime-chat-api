@@ -65,6 +65,9 @@ import { MessageViews } from './message-views';
 import { ReadingService } from './reading.service';
 import { RemovalService } from './removal.service';
 import { ReportsService } from '../rooms/reports.service';
+import { LimitsModule } from '../common/limits.module';
+import { MyChatsService } from '../rooms/my-chats.service';
+import { AccountService } from '../account/account.service';
 
 @Module({
   imports: [
@@ -85,6 +88,7 @@ import { ReportsService } from '../rooms/reports.service';
     ]),
     AuthModule,
     ImagesModule,
+    LimitsModule,
     UsersModule,
   ],
   controllers: [
@@ -113,6 +117,7 @@ import { ReportsService } from '../rooms/reports.service';
     ReportsService,
     DirectService,
     MembersService,
+    MyChatsService,
     RoomsService,
     ChatService,
     NotificationsService,
@@ -127,6 +132,7 @@ import { ReportsService } from '../rooms/reports.service';
     BillsService,
     StatusesService,
     CallsService,
+    AccountService,
     ClockService,
     ChatGateway,
   ],

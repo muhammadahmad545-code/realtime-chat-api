@@ -1,6 +1,5 @@
 import { Global, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { User, UserSchema } from '../users/user.schema';
 import {
   PushKeys,
   PushKeysSchema,
@@ -8,6 +7,7 @@ import {
   SubscriptionSchema,
 } from './push.schemas';
 import { PushService } from './push.service';
+import { UsersModule } from '../users/users.module';
 
 @Global()
 @Module({
@@ -15,8 +15,8 @@ import { PushService } from './push.service';
     MongooseModule.forFeature([
       { name: Subscription.name, schema: SubscriptionSchema },
       { name: PushKeys.name, schema: PushKeysSchema },
-      { name: User.name, schema: UserSchema },
     ]),
+    UsersModule,
   ],
   providers: [PushService],
   exports: [PushService],

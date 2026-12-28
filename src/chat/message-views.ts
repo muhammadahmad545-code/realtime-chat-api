@@ -21,7 +21,7 @@ import {
   Poll,
 } from './chat.schemas';
 
-const QUOTE_LENGTH = 140;
+export const QUOTE_LENGTH = 140;
 
 export interface Quote {
   _id: string;

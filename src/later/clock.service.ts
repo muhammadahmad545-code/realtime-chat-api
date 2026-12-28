@@ -7,9 +7,9 @@ import {
 import { RemovalService } from '../chat/removal.service';
 import { EventsService } from '../events/events.service';
 import { RemindersService } from '../reminders/reminders.service';
-import { MembersService } from '../rooms/members.service';
 import { StatusesService } from '../statuses/statuses.service';
 import { LaterService } from './later.service';
+import { MyChatsService } from '../rooms/my-chats.service';
 
 const EVERY_MS = 3000;
 
@@ -30,7 +30,7 @@ export class ClockService
     private readonly removal: RemovalService,
     private readonly reminders: RemindersService,
     private readonly events: EventsService,
-    private readonly members: MembersService,
+    private readonly myChats: MyChatsService,
     private readonly statuses: StatusesService,
   ) {}
 
@@ -57,7 +57,7 @@ export class ClockService
       () => this.statuses.removeExpired(),
       () => this.reminders.remindDue(),
       () => this.events.remindDue(),
-      () => this.members.endQuiet(),
+      () => this.myChats.endQuiet(),
     ]) {
       try {
         await job();

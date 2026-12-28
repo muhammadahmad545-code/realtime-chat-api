@@ -5,6 +5,7 @@ import {
   Injectable,
   UseGuards,
   UseInterceptors,
+  BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
@@ -17,6 +18,7 @@ import { cutOffWhenStuck } from '../slow-requests';
 import { networkOf } from '../common/address';
 import { takeSoon } from '../common/slots';
 import { tooFast } from '../common/rate-limiter';
+import { ApiBody, ApiConsumes } from '@nestjs/swagger';
 
 /** Around the file: the names of the fields and the like. */
 const WRAPPING_BYTES = 10_000;
@@ -84,3 +86,25 @@ export const FileUpload = (field: string, maxBytes = MAX_IMAGE_BYTES) =>
       }),
     ),
   );
+
+/** A form with nothing but one file. */
+export const OneFile = (field: string, maxBytes?: number) =>
+  applyDecorators(
+    FileUpload(field, maxBytes),
+    ApiConsumes('multipart/form-data'),
+    ApiBody({
+      schema: {
+        type: 'object',
+        properties: { [field]: { type: 'string', format: 'binary' } },
+      },
+    }),
+  );
+export const PictureUpload = () => OneFile('image');
+
+export function needFile(
+  file?: Express.Multer.File,
+  problem = 'Choose a picture',
+): Buffer {
+  if (!file) throw new BadRequestException(problem);
+  return file.buffer;
+}

@@ -7,12 +7,14 @@ import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { SignIn, SignInSchema } from './session.schema';
+import { LimitsModule } from '../common/limits.module';
 
 @Module({
   imports: [
     MongooseModule.forFeature([{ name: SignIn.name, schema: SignInSchema }]),
     UsersModule,
     ImagesModule,
+    LimitsModule,
     JwtModule.registerAsync({
       inject: [APP_CONFIG],
       useFactory: (config: AppConfig) => ({

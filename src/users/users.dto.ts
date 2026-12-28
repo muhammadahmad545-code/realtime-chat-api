@@ -1,28 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
 import { IsBoolean, IsString, MaxLength } from 'class-validator';
-import { CanBeMissing } from '../common/missing';
-import { oneLine, tidy } from '../common/text';
-
-export const Trim = () =>
-  Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? tidy(value) : value,
-  );
-
-export const OneLine = () =>
-  Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? oneLine(value) : value,
-  );
-
-/** Every text in it as one line, without spaces around it. */
-export const OneLines = () =>
-  Transform(({ value }: { value: unknown }) =>
-    Array.isArray(value)
-      ? value.map((text: unknown) =>
-          typeof text === 'string' ? oneLine(text) : text,
-        )
-      : value,
-  );
+import { CanBeMissing, OneLine, Trim } from '../common/rules';
 
 export class ProfileDto {
   @ApiProperty({ required: false, example: 'Ahmad S.', maxLength: 40 })

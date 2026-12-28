@@ -320,8 +320,7 @@ export class AuthService implements OnModuleInit {
   }
 
   async changeAvatar(user: UserDocument, data: Buffer): Promise<string> {
-    const id = await this.images.upload(data, user.username);
-    await this.images.claim(id, user.username);
+    const id = await this.images.uploadToKeep(data, user.username);
     const old = await this.users.setAvatar(user.id, id);
     if (old) await this.images.remove([old]);
     return id;

@@ -3,9 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User } from '../users/user.schema';
 import { Usage } from './usage.schema';
-
-const MB = 1024 * 1024;
-const DAY_MS = 24 * 60 * 60_000;
+import { MB, DAY_MS } from './units';
 
 /**
  * How many bytes may be added in a day. Free databases are small. Making many accounts

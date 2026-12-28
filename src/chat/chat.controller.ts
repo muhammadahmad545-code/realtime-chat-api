@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -14,21 +13,13 @@ import {
   Req,
   Res,
   UploadedFile,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiBody,
-  ApiConsumes,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { AuthGuard, Me } from '../auth/auth.guard';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { ImagesService, MAX_DOCUMENT_BYTES } from '../images/images.service';
 import { sendFile } from '../images/send-file';
-import { FileUpload } from '../images/upload';
+import { needFile, PictureUpload, OneFile } from '../images/upload';
 import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ReportsService } from '../rooms/reports.service';
 import { ChatService } from './chat.service';
@@ -38,34 +29,16 @@ import {
   EditMessageDto,
   ForwardDto,
   HistoryDto,
-  MessageIdDto,
   PinDto,
   ReactDto,
   SendMessageDto,
   VoteDto,
 } from './dto/chat.dto';
-
-export const PictureUpload = () => FileUpload('image');
-export const PictureBody = () =>
-  ApiBody({
-    schema: {
-      type: 'object',
-      properties: { image: { type: 'string', format: 'binary' } },
-    },
-  });
-
-export function needFile(
-  file?: Express.Multer.File,
-  problem = 'Choose a picture',
-): Buffer {
-  if (!file) throw new BadRequestException(problem);
-  return file.buffer;
-}
+import { IdDto } from '../common/rules';
 
 @ApiTags('Messages')
-@ApiBearerAuth()
 @Controller('chat')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class ChatController {
   constructor(
     private readonly chat: ChatService,
@@ -83,8 +56,6 @@ export class ChatController {
 
   @Post('images')
   @PictureUpload()
-  @PictureBody()
-  @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary: 'Upload a picture for a message',
     description: 'It is deleted after an hour if no message uses it.',
@@ -97,14 +68,7 @@ export class ChatController {
   }
 
   @Post('voice')
-  @FileUpload('voice')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: { voice: { type: 'string', format: 'binary' } },
-    },
-  })
-  @ApiConsumes('multipart/form-data')
+  @OneFile('voice')
   @ApiOperation({
     summary: 'Upload a recording for a voice message',
     description:
@@ -119,14 +83,7 @@ export class ChatController {
   }
 
   @Post('files')
-  @FileUpload('file', MAX_DOCUMENT_BYTES)
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: { file: { type: 'string', format: 'binary' } },
-    },
-  })
-  @ApiConsumes('multipart/form-data')
+  @OneFile('file', MAX_DOCUMENT_BYTES)
   @ApiOperation({
     summary: 'Upload a document for a message',
     description:
@@ -156,7 +113,7 @@ export class ChatController {
   @ApiOperation({ summary: 'Edit your message' })
   edit(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Body() { content }: EditMessageDto,
   ) {
     return this.chat.edit(me, id, content);
@@ -164,7 +121,7 @@ export class ChatController {
 
   @Delete('messages/:id')
   @ApiOperation({ summary: 'Delete your message, or as an admin any other' })
-  remove(@Me() me: string, @Param() { id }: MessageIdDto) {
+  remove(@Me() me: string, @Param() { id }: IdDto) {
     return this.removal.remove(me, id);
   }
 
@@ -174,7 +131,7 @@ export class ChatController {
     summary: 'Delete any message for yourself only',
     description: 'What both people of a direct conversation deleted is erased.',
   })
-  hide(@Me() me: string, @Param() { id }: MessageIdDto) {
+  hide(@Me() me: string, @Param() { id }: IdDto) {
     return this.removal.hide(me, id);
   }
 
@@ -189,7 +146,7 @@ export class ChatController {
   })
   async open(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
@@ -202,7 +159,7 @@ export class ChatController {
   @ApiOperation({ summary: 'Add an emoji to a message, or take yours back' })
   react(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Body() { emoji, on }: ReactDto,
   ) {
     return this.chat.react(me, id, emoji, on);
@@ -210,18 +167,14 @@ export class ChatController {
 
   @Put('messages/:id/vote')
   @ApiOperation({ summary: 'Vote in a poll, change your vote or take it back' })
-  vote(
-    @Me() me: string,
-    @Param() { id }: MessageIdDto,
-    @Body() { options }: VoteDto,
-  ) {
+  vote(@Me() me: string, @Param() { id }: IdDto, @Body() { options }: VoteDto) {
     return this.chat.vote(me, id, options);
   }
 
   @Post('messages/:id/close')
   @HttpCode(200)
   @ApiOperation({ summary: 'End a poll (whoever made it, or admins)' })
-  closePoll(@Me() me: string, @Param() { id }: MessageIdDto) {
+  closePoll(@Me() me: string, @Param() { id }: IdDto) {
     return this.chat.closePoll(me, id);
   }
 
@@ -229,7 +182,7 @@ export class ChatController {
   @ApiOperation({ summary: 'Send a copy of a message to another chat' })
   forward(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Body() { room, clientId }: ForwardDto,
   ) {
     return this.chat.forward(me, id, room, clientId);
@@ -237,11 +190,7 @@ export class ChatController {
 
   @Put('messages/:id/pin')
   @ApiOperation({ summary: 'Pin or unpin a message (admins)' })
-  pin(
-    @Me() me: string,
-    @Param() { id }: MessageIdDto,
-    @Body() { pinned }: PinDto,
-  ) {
+  pin(@Me() me: string, @Param() { id }: IdDto, @Body() { pinned }: PinDto) {
     return this.chat.pin(me, id, pinned);
   }
 
@@ -250,7 +199,7 @@ export class ChatController {
   @ApiOperation({ summary: 'Report a message to the admins of the group' })
   report(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Body() { reason }: ReportDto,
   ) {
     return this.reports.report(me, id, reason);

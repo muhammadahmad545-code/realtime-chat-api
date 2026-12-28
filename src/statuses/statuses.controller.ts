@@ -6,70 +6,16 @@ import {
   HttpCode,
   Param,
   Post,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiProperty,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import {
-  IsInt,
-  IsString,
-  IsUUID,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import { MessageIdDto } from '../chat/dto/chat.dto';
-import { CanBeMissing } from '../common/missing';
-import { Trim } from '../users/users.dto';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { StatusesService } from './statuses.service';
-
-export class NewStatusDto {
-  @ApiProperty({ required: false, maxLength: 300 })
-  @CanBeMissing()
-  @Trim()
-  @IsString()
-  @MaxLength(300, { message: 'A status can be up to 300 characters' })
-  text?: string;
-
-  @ApiProperty({ required: false, example: 'violet' })
-  @CanBeMissing()
-  @Matches(/^[a-z]{1,20}$/, { message: 'There is no such colour' })
-  colour?: string;
-
-  @ApiProperty({
-    required: false,
-    description: 'Id of a picture sent to POST /chat/images just before',
-  })
-  @CanBeMissing()
-  @IsUUID()
-  imageId?: string;
-
-  @ApiProperty({ required: false, description: 'Picture width in pixels' })
-  @CanBeMissing()
-  @IsInt()
-  @Min(1)
-  @Max(20_000)
-  imageWidth?: number;
-
-  @ApiProperty({ required: false, description: 'Picture height in pixels' })
-  @CanBeMissing()
-  @IsInt()
-  @Min(1)
-  @Max(20_000)
-  imageHeight?: number;
-}
+import { IdDto } from '../common/rules';
+import { NewStatusDto } from './statuses.dto';
 
 @ApiTags('Status')
-@ApiBearerAuth()
 @Controller('statuses')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class StatusesController {
   constructor(private readonly statuses: StatusesService) {}
 
@@ -94,14 +40,14 @@ export class StatusesController {
   @Post(':id/seen')
   @HttpCode(204)
   @ApiOperation({ summary: 'You have looked at it' })
-  seen(@Me() me: string, @Param() { id }: MessageIdDto) {
+  seen(@Me() me: string, @Param() { id }: IdDto) {
     return this.statuses.see(me, id);
   }
 
   @Delete(':id')
   @HttpCode(204)
   @ApiOperation({ summary: 'Take your status away before its time' })
-  remove(@Me() me: string, @Param() { id }: MessageIdDto) {
+  remove(@Me() me: string, @Param() { id }: IdDto) {
     return this.statuses.remove(me, id);
   }
 }

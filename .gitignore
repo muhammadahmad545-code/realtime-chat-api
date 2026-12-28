@@ -1,63 +1,16 @@
-# compiled output
 /dist
 /node_modules
-/build
-
-# Logs
-logs
-*.log
-npm-debug.log*
-pnpm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
-
-# OS
-.DS_Store
-
-# Coverage output
 /coverage
-/.nyc_output
 
-# Keep test files (like e2e specs and config)
-# Do NOT ignore /test or *.spec.ts if you want CI to run tests
-# (So nothing added here for test source files)
+# Data of `npm run dev:keep`
+/.data
 
-# IDEs and editors
-/.idea
-.project
-.classpath
-.c9/
-*.launch
-.settings/
-*.sublime-workspace
-
-# VSCode
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-
-# dotenv environment variable files
+# Secrets. Only .env.example belongs in the repository.
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
 
-# temp directory
-.temp
-.tmp
-
-# Runtime data
-pids
-*.pid
-*.seed
-*.pid.lock
-
-# Diagnostic reports (https://nodejs.org/api/report.html)
-report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
-
-# npm run dev:keep
-.data
+*.log
+.DS_Store
+.idea
+.vscode

@@ -10,57 +10,41 @@ import {
   Put,
   Query,
   UploadedFile,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiConsumes,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { LimitAttempts } from '../auth/auth.controller';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ConfirmDto } from '../auth/auth.dto';
-import { AuthGuard, CurrentUser, Me } from '../auth/auth.guard';
+import { CurrentUser, Me, ForSignedIn } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
-import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
-import { RemovalService } from '../chat/removal.service';
-import { ReportsService } from '../rooms/reports.service';
 import { SearchLimit } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
-import { CallsService } from '../calls/calls.service';
 import { StatusesService } from '../statuses/statuses.service';
-import { LaterService } from '../later/later.service';
 import { LiveService } from '../live/live.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { MembersService } from '../rooms/members.service';
 import { ListOfChatsDto, UsernameDto } from '../rooms/rooms.dto';
-import { RoomsService } from '../rooms/rooms.service';
 import { UserDocument } from '../users/user.schema';
 import { PrivacyDto, ProfileDto, SearchDto } from '../users/users.dto';
 import { privacyOf, toProfile, UsersService } from '../users/users.service';
+import { LimitAttempts } from '../auth/limit-attempts';
+import { needFile, PictureUpload } from '../images/upload';
+import { AccountService } from './account.service';
+import { MyChatsService } from '../rooms/my-chats.service';
 
 /** Your own profile, other people's profiles, and leaving for good. */
 @ApiTags('People')
-@ApiBearerAuth()
 @Controller('users')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class AccountController {
   private readonly searches = new SearchLimit();
 
   constructor(
+    private readonly account: AccountService,
     private readonly users: UsersService,
     private readonly auth: AuthService,
-    private readonly rooms: RoomsService,
     private readonly members: MembersService,
-    private readonly removal: RemovalService,
-    private readonly reports: ReportsService,
-    private readonly notifications: NotificationsService,
-    private readonly live: LiveService,
+    private readonly myChats: MyChatsService,
     private readonly direct: DirectService,
-    private readonly later: LaterService,
-    private readonly calls: CallsService,
     private readonly statuses: StatusesService,
+    private readonly live: LiveService,
   ) {}
 
   @Get()
@@ -105,10 +89,7 @@ export class AccountController {
       'Neither of you can send the other direct messages, and they cannot invite you.',
   })
   async block(@Me() me: string, @Param() { username }: UsernameDto) {
-    const blocked = await this.direct.block(me, username);
-    await this.calls.endOf(me, blocked);
-    await this.notifications.forgetInvitesFrom(blocked, me);
-    this.statuses.refresh(me, blocked);
+    await this.account.block(me, username);
   }
 
   @Delete('me/blocked/:username')
@@ -122,7 +103,7 @@ export class AccountController {
   @HttpCode(204)
   @ApiOperation({ summary: 'Make, change or delete a list of your chats' })
   async setList(@Me() me: string, @Body() dto: ListOfChatsDto) {
-    await this.members.setList(me, dto);
+    await this.myChats.setList(me, dto);
   }
 
   @Get('me/privacy')
@@ -145,20 +126,18 @@ export class AccountController {
   @Patch('me')
   @ApiOperation({ summary: 'Change your name, status or description' })
   async change(@CurrentUser() user: UserDocument, @Body() dto: ProfileDto) {
-    return this.show(await this.users.update(user.id, dto));
+    return this.account.show(await this.users.update(user.id, dto));
   }
 
   @Put('me/avatar')
   @PictureUpload()
-  @PictureBody()
-  @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Change your profile picture' })
   async setAvatar(
     @CurrentUser() user: UserDocument,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     user.avatar = await this.auth.changeAvatar(user, needFile(file));
-    return this.show(user);
+    return this.account.show(user);
   }
 
   @Delete('me/avatar')
@@ -166,7 +145,7 @@ export class AccountController {
   async removeAvatar(@CurrentUser() user: UserDocument) {
     await this.auth.removeAvatar(user);
     user.avatar = undefined;
-    return this.show(user);
+    return this.account.show(user);
   }
 
   @Post('me/delete')
@@ -182,50 +161,6 @@ export class AccountController {
     @Body() { password }: ConfirmDto,
   ) {
     await this.auth.confirm(user, password);
-    const { username } = user;
-    // First: someone who signs in or connects in the meantime would still be there when
-    // another person takes the name.
-    await this.users.setLeaving(user.id, true);
-    try {
-      await this.forget(user);
-    } catch (error) {
-      await this.users.setLeaving(user.id, false);
-      throw error;
-    }
-    this.live.endPerson(username);
-  }
-
-  private async forget(user: UserDocument) {
-    const { username } = user;
-    await this.auth.endSessions(user.id);
-    this.live.endPerson(username);
-    await this.calls.endOf(username);
-    await this.statuses.forgetPerson(username);
-    await this.later.forgetPerson(username);
-    const rooms = await this.members.roomsOf(username);
-    await this.rooms.forgetPerson(username);
-    await this.removal.forgetPerson(username);
-    await this.reports.forgetPerson(username);
-    // Their name was in many messages, votes and bills.
-    for (const { room } of rooms) {
-      this.live.toMembers(room, 'messages:changed', { room });
-    }
-    await this.notifications.forgetPerson(username);
-    await this.auth.removeAvatar(user);
-    // Last: until now nobody else could take the name and with it the messages.
-    await this.users.remove(user.id);
-  }
-
-  /** Everyone who shares a room with them sees the change straight away. */
-  private async show(user: UserDocument) {
-    const profile = toProfile(user);
-    const rooms = await this.members.roomsOf(user.username);
-    this.live.toUserAndRooms(
-      user.username,
-      rooms.map((member) => member.room),
-      'profile',
-      profile,
-    );
-    return profile;
+    await this.account.remove(user);
   }
 }

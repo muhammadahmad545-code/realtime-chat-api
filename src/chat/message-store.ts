@@ -5,7 +5,7 @@ import { RateLimiter } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { Member, stillHas } from '../rooms/rooms.schemas';
-import { Message, MessageDocument } from './chat.schemas';
+import { Message, MessageDocument, NOT_DELETED } from './chat.schemas';
 import { MessageViews } from './message-views';
 
 export const messageGone = () =>
@@ -53,7 +53,7 @@ export class MessageStore implements OnModuleInit {
   ): Promise<MessageDocument | null> {
     const message = await this.messages.findOne({
       _id: new Types.ObjectId(id),
-      deletedAt: { $exists: false },
+      ...NOT_DELETED,
     });
     if (!message) return null;
     const { room } = message;
@@ -66,7 +66,7 @@ export class MessageStore implements OnModuleInit {
   /** Changes a message, unless it was deleted a moment ago. */
   async change(message: MessageDocument, update: object) {
     const changed = await this.messages.findOneAndUpdate(
-      { _id: message._id, deletedAt: { $exists: false } },
+      { _id: message._id, ...NOT_DELETED },
       update,
       { returnDocument: 'after' },
     );
@@ -119,7 +119,7 @@ export class MessageStore implements OnModuleInit {
   async byId(ids: Types.ObjectId[], username: string) {
     const found = await this.messages.find({
       _id: { $in: ids },
-      deletedAt: { $exists: false },
+      ...NOT_DELETED,
     });
     const all = await this.withChats(found, username);
     return new Map(all.map((one) => [one.message._id, one]));

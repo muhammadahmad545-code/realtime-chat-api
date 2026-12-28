@@ -3,9 +3,13 @@ import {
   createParamDecorator,
   ExecutionContext,
   Injectable,
+  applyDecorators,
+  UseGuards,
 } from '@nestjs/common';
 import { Request } from 'express';
 import { AuthService, Session } from './auth.service';
+import { ApiBearerAuth } from '@nestjs/swagger';
+import { ThrottlerGuard } from '@nestjs/throttler';
 
 type SignedInRequest = Request & { session: Session };
 
@@ -23,6 +27,14 @@ export class AuthGuard implements CanActivate {
     return true;
   }
 }
+
+/** For everything that only works after signing in. */
+export const NeedsSignIn = () =>
+  applyDecorators(ApiBearerAuth(), UseGuards(AuthGuard));
+
+/** The same for a whole controller, where the requests are counted first. */
+export const ForSignedIn = () =>
+  applyDecorators(ApiBearerAuth(), UseGuards(ThrottlerGuard, AuthGuard));
 
 const sessionOf = (context: ExecutionContext) =>
   context.switchToHttp().getRequest<SignedInRequest>().session;

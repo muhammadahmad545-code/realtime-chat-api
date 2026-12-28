@@ -4,9 +4,9 @@ import { inFuture } from '../common/time';
 import { isDirect, Role, Room } from '../rooms/rooms.schemas';
 import { ChatEvent, ListItem, Location, Message } from './chat.schemas';
 import { SendMessageDto } from './dto/chat.dto';
+import { HOUR_MS } from '../common/units';
 
 export const MAX_MENTIONS = 20;
-const HOUR_MS = 60 * 60_000;
 const REMIND_BEFORE_MS = 30 * 60_000;
 const EVERYONE = /(?<![\w@.-])@everyone(?![\w-])/i;
 

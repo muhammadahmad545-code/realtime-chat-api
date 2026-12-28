@@ -6,11 +6,11 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { Message, MessageDocument } from '../chat/chat.schemas';
+import { Message, MessageDocument, NOT_DELETED } from '../chat/chat.schemas';
 import { MessageStore } from '../chat/message-store';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
-import { linkTo } from '../notifications/notifications.service';
+import { linkTo, tagOf } from '../notifications/notifications.service';
 import { PushService } from '../push/push.service';
 import { MembersService } from '../rooms/members.service';
 import { UsersService } from '../users/users.service';
@@ -151,7 +151,7 @@ export class GamesService implements OnModuleInit {
     this.push.tell([to], {
       title,
       body: text,
-      tag: `chat:${room}`,
+      tag: tagOf(room),
       url: linkTo(room, id),
     });
   }
@@ -166,7 +166,7 @@ export class GamesService implements OnModuleInit {
 }
 
 const NOT_OVER = {
-  deletedAt: { $exists: false },
+  ...NOT_DELETED,
   'game.end': { $exists: false },
 };
 const stillOpen = ({ _id }: MessageDocument) => ({

@@ -1,37 +1,19 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Param,
-  Post,
-  Put,
-  UseGuards,
-} from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import {
-  DoneDto,
-  ListItemDto,
-  ListItemIdDto,
-  MessageIdDto,
-} from '../chat/dto/chat.dto';
+import { Body, Controller, Delete, Param, Post, Put } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { ListsService } from './lists.service';
+import { DoneDto, ListItemDto, ListItemIdDto } from './lists.dto';
+import { IdDto } from '../common/rules';
 
 @ApiTags('Lists')
-@ApiBearerAuth()
 @Controller('lists/:id/items')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class ListsController {
   constructor(private readonly lists: ListsService) {}
 
   @Post()
   @ApiOperation({ summary: 'Add something to a list in a chat' })
-  add(
-    @Me() me: string,
-    @Param() { id }: MessageIdDto,
-    @Body() { text }: ListItemDto,
-  ) {
+  add(@Me() me: string, @Param() { id }: IdDto, @Body() { text }: ListItemDto) {
     return this.lists.add(me, id, text);
   }
 

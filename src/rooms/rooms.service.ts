@@ -9,7 +9,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { randomInt } from 'crypto';
 import { Model, Types } from 'mongoose';
-import { Message } from '../chat/chat.schemas';
+import { Message, NOT_DELETED } from '../chat/chat.schemas';
 import { MessageView, MessageViews } from '../chat/message-views';
 import { containsText, isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
@@ -35,7 +35,6 @@ import {
   Mute,
   Notify,
   readableBy,
-  Report,
   Role,
   Room,
   RoomDocument,
@@ -289,7 +288,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     const isNew = {
       ...readableBy([member]),
       sender: { $ne: username },
-      deletedAt: { $exists: false },
+      ...NOT_DELETED,
       // They were part of the others themselves.
       'call.result': { $nin: ['answered', 'declined'] },
     };
@@ -388,21 +387,16 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       const staff = await this.members.staffOf(name);
       await this.notifications.forgetInvitesTo(name, { $nin: staff });
     }
-    const info = toInfo(room);
-    this.live.toMembers(name, 'room:update', info);
-    this.live.publicRoomsChanged();
-    return info;
+    return this.showChange(room);
   }
 
   /** Changes or takes away the picture of a group. */
   async setPicture(username: string, name: string, data: Buffer | null) {
     if (isDirect(name)) throw new NotFoundException(NO_ROOM);
     await this.members.need(name, username, 'admin');
-    let picture: string | undefined;
-    if (data) {
-      picture = await this.images.upload(data, username);
-      await this.images.claim(picture, username);
-    }
+    const picture = data
+      ? await this.images.uploadToKeep(data, username)
+      : undefined;
     const before = await this.rooms.findOneAndUpdate(
       { name, closing: { $ne: true } },
       picture ? { $set: { picture } } : { $unset: { picture: 1 } },
@@ -414,8 +408,12 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     }
     if (before.picture) await this.images.remove([before.picture]);
     before.picture = picture;
-    const info = toInfo(before);
-    this.live.toMembers(name, 'room:update', info);
+    return this.showChange(before);
+  }
+
+  private showChange(room: RoomDocument) {
+    const info = toInfo(room);
+    this.live.toMembers(room.name, 'room:update', info);
     this.live.publicRoomsChanged();
     return info;
   }

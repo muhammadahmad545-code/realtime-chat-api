@@ -1,13 +1,11 @@
-import { Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, Me } from '../auth/auth.guard';
+import { Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { NotificationsService } from './notifications.service';
 
 @ApiTags('Notifications')
-@ApiBearerAuth()
 @Controller('notifications')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 

@@ -5,6 +5,7 @@ import { DirectService } from '../direct/direct.service';
 import {
   linkTo,
   NotificationsService,
+  tagOf,
 } from '../notifications/notifications.service';
 import { PushService } from '../push/push.service';
 import { MembersService } from '../rooms/members.service';
@@ -56,7 +57,7 @@ export class MessageNews {
     this.push.tell(all, {
       title: isDirect(room) ? message.name : `${message.name} in ${title}`,
       body: shortText(message),
-      tag: `chat:${room}`,
+      tag: tagOf(room),
       url: linkTo(room, message._id),
     });
     // Every message there is for the other person already.

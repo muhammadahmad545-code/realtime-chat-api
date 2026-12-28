@@ -413,3 +413,5 @@ export const filesIn = (...messages: Files[]): string[] =>
   messages.flatMap(({ image, voice, file }) =>
     [image, voice, file].flatMap((one) => one?.id ?? []),
   );
+
+export const NOT_DELETED = { deletedAt: { $exists: false } };

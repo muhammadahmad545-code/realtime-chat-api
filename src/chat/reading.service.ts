@@ -7,7 +7,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MembersService } from '../rooms/members.service';
 import { Member, readableBy } from '../rooms/rooms.schemas';
 import { UsersService } from '../users/users.service';
-import { Message } from './chat.schemas';
+import { Message, NOT_DELETED } from './chat.schemas';
 import { HistoryDto, Shared } from './dto/chat.dto';
 import { MessageStore } from './message-store';
 import { MessageViews } from './message-views';
@@ -126,7 +126,7 @@ export class ReadingService {
 
   /** The same in all rooms and conversations this person is in. */
   async searchAll(username: string, text: string) {
-    const mine = await this.memberships.find({ username });
+    const mine = await this.members.roomsOf(username);
     const found = await this.found(mine, text);
     return this.store.withChats(found, username);
   }
@@ -152,7 +152,7 @@ export class ReadingService {
             SHARED_FILTER[kind],
             before ? { _id: { $lt: new Types.ObjectId(before) } } : {},
           ],
-          deletedAt: { $exists: false },
+          ...NOT_DELETED,
         })
         .sort({ _id: -1 })
         .limit(SHARED_PAGE + 1)

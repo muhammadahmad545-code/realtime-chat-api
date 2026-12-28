@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { Message, MessageDocument } from '../chat/chat.schemas';
+import { Message, MessageDocument, NOT_DELETED } from '../chat/chat.schemas';
 import { newItem } from '../chat/message-content';
 import { MessageStore } from '../chat/message-store';
 import { MAX_LIST_ITEMS } from '../chat/dto/chat.dto';
@@ -37,7 +37,7 @@ export class ListsService {
     const changed = await this.messages.findOneAndUpdate(
       {
         _id: message._id,
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
         [last]: { $exists: false },
       },
       { $push: { 'list.items': newItem(text, username) } },

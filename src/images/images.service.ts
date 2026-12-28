@@ -19,18 +19,17 @@ import { documentName } from './document';
 import { detectImageType, detectSoundType } from './image-type';
 import { Slots } from '../common/slots';
 import { UsageService } from '../common/usage.service';
+import { MB, DAY_MS, HOUR_MS } from '../common/units';
 
-const MB = 1024 * 1024;
 export const MAX_IMAGE_BYTES = 3 * MB;
 export const MAX_DOCUMENT_BYTES = 10 * MB;
 /** Free databases are small: one person must not be able to fill it. */
-export const MAX_BYTES_PER_DAY = 40 * 1024 * 1024;
+export const MAX_BYTES_PER_DAY = 40 * MB;
 /** On the first day, so that making many accounts does not help much either. */
-export const MAX_BYTES_FIRST_DAY = 20 * 1024 * 1024;
+export const MAX_BYTES_FIRST_DAY = 20 * MB;
 const UPLOADING_TOO_FAST = 'You are sending files very quickly. Wait a moment.';
-const DAY_MS = 24 * 60 * 60 * 1000;
-const UNUSED_IMAGE_LIFETIME_MS = 60 * 60 * 1000;
-const CLEAN_EVERY_MS = 60 * 60 * 1000;
+const UNUSED_IMAGE_LIFETIME_MS = HOUR_MS;
+const CLEAN_EVERY_MS = HOUR_MS;
 /** Longer than it takes to save the pieces of a file. */
 const SAVED_BY_NOW_MS = 10 * 60 * 1000;
 
@@ -183,6 +182,13 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       );
     }
     await this.storage.needRoomForFile(size);
+  }
+
+  /** For a picture that is used straight away. */
+  async uploadToKeep(data: Buffer, owner: string): Promise<string> {
+    const id = await this.upload(data, owner);
+    await this.claim(id, owner);
+    return id;
   }
 
   /** Keeps an upload for good. False if it is gone, used, someone else's or another kind. */

@@ -15,12 +15,13 @@ import { LiveService } from '../live/live.service';
 import { DIRECT_NAME, Member } from '../rooms/rooms.schemas';
 import { NOBODY, PublicUser, UsersService } from '../users/users.service';
 import { Status, StatusDocument } from './status.schema';
-import type { NewStatusDto } from './statuses.controller';
+import { DAY_MS } from '../common/units';
+import { NewStatusDto } from './statuses.dto';
+import { QUOTE_LENGTH } from '../chat/message-views';
 
-const LASTS_MS = 24 * 60 * 60_000;
+const LASTS_MS = DAY_MS;
 const MAX_AT_ONCE = 20;
 const AT_ONCE = 100;
-const QUOTE_LENGTH = 140;
 
 export interface StatusView {
   _id: string;

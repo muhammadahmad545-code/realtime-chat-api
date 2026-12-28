@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { CanBeMissing } from '../common/missing';
 import { IsString, Length, Matches, MaxLength } from 'class-validator';
+import { CanBeMissing } from '../common/rules';
 
 // bcrypt only reads the first 72 bytes.
 const NewPassword = () =>

@@ -1,11 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { Answer, Message } from '../chat/chat.schemas';
+import { Answer, Message, NOT_DELETED } from '../chat/chat.schemas';
 import { messageGone, MessageStore } from '../chat/message-store';
 import { MAX_EVENT_MINUTES } from '../chat/dto/chat.dto';
 import { MembersService } from '../rooms/members.service';
-import { Member, readableBy } from '../rooms/rooms.schemas';
+import { readableBy } from '../rooms/rooms.schemas';
 import { CANCELLED, EventNews } from './event-news';
 import { replaceMine } from '../common/mongo';
 
@@ -29,7 +29,6 @@ const stillOn = () => ({
 export class EventsService {
   constructor(
     @InjectModel(Message.name) private readonly messages: Model<Message>,
-    @InjectModel(Member.name) private readonly memberships: Model<Member>,
     private readonly store: MessageStore,
     private readonly members: MembersService,
     private readonly news: EventNews,
@@ -43,7 +42,7 @@ export class EventsService {
     const changed = await this.messages.findOneAndUpdate(
       {
         _id: message._id,
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
         'event.cancelledAt': { $exists: false },
         ...stillOn(),
       },
@@ -63,7 +62,7 @@ export class EventsService {
     const before = await this.messages.findOneAndUpdate(
       {
         _id: message._id,
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
         'event.cancelledAt': { $exists: false },
       },
       {
@@ -85,7 +84,7 @@ export class EventsService {
   async upcoming(username: string, room?: string) {
     const mine = room
       ? [await this.members.need(room, username)]
-      : await this.memberships.find({ username });
+      : await this.members.roomsOf(username);
     const found = await this.messages
       .find({
         ...readableBy(mine),
@@ -95,7 +94,7 @@ export class EventsService {
           $gt: new Date(Date.now() - MAX_EVENT_MINUTES * 60_000),
         },
         'event.cancelledAt': { $exists: false },
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
       })
       .sort({ 'event.startsAt': 1 })
       .limit(LIST_SIZE);

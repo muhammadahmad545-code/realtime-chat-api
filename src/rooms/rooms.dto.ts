@@ -17,10 +17,9 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { CanBeMissing } from '../common/missing';
 import { IsEmoji } from '../common/emoji';
-import { OneLine, OneLines, Trim } from '../users/users.dto';
 import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
+import { CanBeMissing, OneLine, OneLines, Trim } from '../common/rules';
 
 /** A group, or a conversation between two people. */
 const ANY_NAME = /^([a-z0-9][a-z0-9-]{0,29}|dm\.[0-9a-f]{24})$/;

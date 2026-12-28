@@ -8,9 +8,9 @@ import {
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import { APP_CONFIG, AppConfig } from '../config';
+import { MB } from './units';
 
 const LOOK_EVERY_MS = 60_000;
-const MB = 1024 * 1024;
 
 /**
  * Free databases are small, and a full one refuses every write. So files are refused

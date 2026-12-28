@@ -8,25 +8,17 @@ import {
   ParseUUIDPipe,
   Post,
   UploadedFile,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiConsumes,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { MessageStore } from '../chat/message-store';
-import { MessageIdDto } from '../chat/dto/chat.dto';
 import { StickersService } from './stickers.service';
+import { IdDto } from '../common/rules';
+import { needFile, PictureUpload } from '../images/upload';
 
 @ApiTags('Stickers')
-@ApiBearerAuth()
 @Controller('stickers')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class StickersController {
   constructor(
     private readonly stickers: StickersService,
@@ -41,8 +33,6 @@ export class StickersController {
 
   @Post()
   @PictureUpload()
-  @PictureBody()
-  @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Make a sticker from a small picture' })
   add(@Me() me: string, @UploadedFile() file?: Express.Multer.File) {
     return this.stickers.add(me, needFile(file));
@@ -51,7 +41,7 @@ export class StickersController {
   @Post('from/:id')
   @HttpCode(204)
   @ApiOperation({ summary: 'Keep the sticker of this message' })
-  async keep(@Me() me: string, @Param() { id }: MessageIdDto) {
+  async keep(@Me() me: string, @Param() { id }: IdDto) {
     const { sticker } = await this.store.find(me, id);
     if (!sticker) {
       throw new BadRequestException('This message is not a sticker');

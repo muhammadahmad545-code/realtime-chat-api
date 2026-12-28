@@ -1,21 +1,12 @@
-import {
-  Body,
-  Controller,
-  HttpCode,
-  Param,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, Me } from '../auth/auth.guard';
+import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { RoomDto, UsernameDto } from '../rooms/rooms.dto';
 import { DirectService } from './direct.service';
 
 @ApiTags('Direct messages')
-@ApiBearerAuth()
 @Controller('direct')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class DirectController {
   constructor(private readonly direct: DirectService) {}
 

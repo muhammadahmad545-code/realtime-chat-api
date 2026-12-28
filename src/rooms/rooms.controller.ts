@@ -10,17 +10,9 @@ import {
   Put,
   Query,
   UploadedFile,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiConsumes,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import { needFile, PictureBody, PictureUpload } from '../chat/chat.controller';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { ReadingService } from '../chat/reading.service';
 import { RemovalService } from '../chat/removal.service';
 import { ReportsService } from './reports.service';
@@ -44,17 +36,19 @@ import {
   UsernameDto,
 } from './rooms.dto';
 import { RoomsService } from './rooms.service';
+import { needFile, PictureUpload } from '../images/upload';
+import { MyChatsService } from './my-chats.service';
 
 @ApiTags('Groups and chats')
-@ApiBearerAuth()
 @Controller()
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class RoomsController {
   private readonly searches = new SearchLimit();
 
   constructor(
     private readonly rooms: RoomsService,
     private readonly members: MembersService,
+    private readonly myChats: MyChatsService,
     private readonly reading: ReadingService,
     private readonly removal: RemovalService,
     private readonly reported: ReportsService,
@@ -119,8 +113,6 @@ export class RoomsController {
 
   @Put('rooms/:room/picture')
   @PictureUpload()
-  @PictureBody()
-  @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Change the picture of a group (admins)' })
   setPicture(
     @Me() me: string,
@@ -178,7 +170,7 @@ export class RoomsController {
     @Param() { room }: RoomDto,
     @Body() dto: MyRoomDto,
   ) {
-    return this.members.changeMine(room, me, dto);
+    return this.myChats.changeMine(room, me, dto);
   }
 
   @Post('rooms/:room/read')

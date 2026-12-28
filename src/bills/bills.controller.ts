@@ -1,32 +1,13 @@
-import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiProperty,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { IsBoolean, IsInt, Min } from 'class-validator';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import { MessageIdDto } from '../chat/dto/chat.dto';
+import { Body, Controller, Get, Param, Put } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
 import { BillsService } from './bills.service';
-
-class PaidDto {
-  /** Not a name: people who deleted their account all have the same one. */
-  @ApiProperty({ example: 1, description: 'Which of the shares, from 0' })
-  @IsInt()
-  @Min(0)
-  share: number;
-
-  @ApiProperty({ description: 'false when they have not paid after all' })
-  @IsBoolean()
-  paid: boolean;
-}
+import { IdDto } from '../common/rules';
+import { PaidDto } from './bills.dto';
 
 @ApiTags('Bills')
-@ApiBearerAuth()
 @Controller('bills')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class BillsController {
   constructor(private readonly bills: BillsService) {}
 
@@ -40,7 +21,7 @@ export class BillsController {
   @ApiOperation({ summary: 'Say that someone has given the money back' })
   pay(
     @Me() me: string,
-    @Param() { id }: MessageIdDto,
+    @Param() { id }: IdDto,
     @Body() { share, paid }: PaidDto,
   ) {
     return this.bills.pay(me, id, share, paid);

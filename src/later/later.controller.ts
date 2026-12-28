@@ -7,18 +7,16 @@ import {
   Param,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
-import { AuthGuard, Me } from '../auth/auth.guard';
-import { ChangeLaterDto, LaterIdDto, SendLaterDto } from './later.dto';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Me, ForSignedIn } from '../auth/auth.guard';
+import { ChangeLaterDto, SendLaterDto } from './later.dto';
 import { LaterService } from './later.service';
+import { IdDto } from '../common/rules';
 
 @ApiTags('Messages for later')
-@ApiBearerAuth()
 @Controller('later')
-@UseGuards(ThrottlerGuard, AuthGuard)
+@ForSignedIn()
 export class LaterController {
   constructor(private readonly later: LaterService) {}
 
@@ -40,7 +38,7 @@ export class LaterController {
   @ApiOperation({ summary: 'Change its text or time' })
   change(
     @Me() me: string,
-    @Param() { id }: LaterIdDto,
+    @Param() { id }: IdDto,
     @Body() dto: ChangeLaterDto,
   ) {
     return this.later.change(me, id, dto);
@@ -49,14 +47,14 @@ export class LaterController {
   @Post(':id/send')
   @HttpCode(200)
   @ApiOperation({ summary: 'Send it right away' })
-  send(@Me() me: string, @Param() { id }: LaterIdDto) {
+  send(@Me() me: string, @Param() { id }: IdDto) {
     return this.later.sendNow(me, id);
   }
 
   @Delete(':id')
   @HttpCode(204)
   @ApiOperation({ summary: 'Delete it without sending' })
-  remove(@Me() me: string, @Param() { id }: LaterIdDto) {
+  remove(@Me() me: string, @Param() { id }: IdDto) {
     return this.later.remove(me, id);
   }
 }

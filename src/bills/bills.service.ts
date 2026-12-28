@@ -5,11 +5,11 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { Message, MessageDocument } from '../chat/chat.schemas';
+import { Message, MessageDocument, NOT_DELETED } from '../chat/chat.schemas';
 import { MessageStore } from '../chat/message-store';
 import { payerOf } from '../chat/message-views';
 import { MembersService } from '../rooms/members.service';
-import { Member, readableBy, Room } from '../rooms/rooms.schemas';
+import { readableBy, Room } from '../rooms/rooms.schemas';
 import { NOBODY } from '../users/users.service';
 import { goneAfter } from '../chat/message-content';
 
@@ -22,7 +22,6 @@ export class BillsService {
   constructor(
     @InjectModel(Message.name) private readonly messages: Model<Message>,
     @InjectModel(Room.name) private readonly rooms: Model<Room>,
-    @InjectModel(Member.name) private readonly memberships: Model<Member>,
     private readonly store: MessageStore,
     private readonly members: MembersService,
   ) {}
@@ -60,7 +59,7 @@ export class BillsService {
 
   /** What you still owe and what others owe you, in all your chats. */
   async open(username: string) {
-    const mine = await this.memberships.find({ username });
+    const mine = await this.members.roomsOf(username);
     const found = await this.messages
       .find({
         $and: [
@@ -86,7 +85,7 @@ export class BillsService {
           },
         ],
         'bill.amount': { $exists: true },
-        deletedAt: { $exists: false },
+        ...NOT_DELETED,
       })
       .sort({ _id: -1 })
       .limit(LIST_SIZE);

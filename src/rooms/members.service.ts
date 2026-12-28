@@ -16,12 +16,7 @@ import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PublicUser, UsersService } from '../users/users.service';
-import {
-  ChangeMemberDto,
-  ListOfChatsDto,
-  MAX_LISTS_PER_CHAT,
-  MyRoomDto,
-} from './rooms.dto';
+import { ChangeMemberDto } from './rooms.dto';
 import {
   Ban,
   DIRECT_NAME,
@@ -42,7 +37,6 @@ import { Message } from '../chat/chat.schemas';
 export const NO_ROOM = 'This group does not exist, or it is private';
 const MAX_ROOMS_PER_PERSON = 200;
 const MAX_KNOWN = 50;
-const MAX_LISTS = 20;
 
 export interface MemberView {
   user: PublicUser;
@@ -55,6 +49,17 @@ export const mutedUntil = (member: Member) =>
   member.mutedUntil && member.mutedUntil.getTime() > Date.now()
     ? member.mutedUntil
     : null;
+
+const viewOf = (
+  member: Member,
+  user: PublicUser,
+  online: boolean,
+): MemberView => ({
+  user,
+  role: member.role,
+  mutedUntil: mutedUntil(member)?.toISOString() ?? null,
+  online,
+});
 
 /** Who is in a room and what they may do there. Every permission check is here. */
 @Injectable()
@@ -355,103 +360,6 @@ export class MembersService implements OnModuleInit {
     return heir?.username;
   }
 
-  /** What only matters to this person: notifications, and the place on their list. */
-  async changeMine(room: string, username: string, dto: MyRoomDto) {
-    const member = await this.need(room, username);
-    if (dto.quietMinutes && dto.notify !== 'off') {
-      throw new BadRequestException('Only a mute can end by itself');
-    }
-    if (dto.unmute) {
-      if (member.notify === 'off') member.notify = member.notifyAfter ?? 'all';
-      member.notifyAfter = undefined;
-      member.quietUntil = undefined;
-    } else if (dto.notify) {
-      // What counted before the mute, also when it is made longer.
-      const before =
-        member.notify === 'off' ? member.notifyAfter : member.notify;
-      const { quietMinutes } = dto;
-      member.notify = dto.notify;
-      member.notifyAfter = dto.notify === 'off' ? (before ?? 'all') : undefined;
-      member.quietUntil = quietMinutes
-        ? new Date(Date.now() + quietMinutes * 60_000)
-        : undefined;
-    }
-    if (dto.favourite !== undefined) {
-      member.favourite = dto.favourite || undefined;
-    }
-    if (dto.top !== undefined) member.top = dto.top || undefined;
-    if (dto.archived !== undefined) {
-      member.archived = dto.archived || undefined;
-      if (dto.archived) member.top = undefined;
-    } else if (dto.top) member.archived = undefined;
-    if (dto.lists) await this.putOnLists(member, dto.lists);
-    if (dto.colour !== undefined) member.colour = dto.colour || undefined;
-    if (dto.backdrop !== undefined) member.backdrop = dto.backdrop || undefined;
-    if (dto.sound !== undefined) member.sound = dto.sound || undefined;
-    // Whoever wants it there wants to see it.
-    if (dto.top || dto.favourite) member.hiddenUpTo = undefined;
-    await member.save();
-    this.live.toUser(username, 'rooms');
-  }
-
-  /**
-   * Makes a list, gives it another name, changes which chats are on it, or deletes it:
-   * then no chats are left. All in one go, so it is never half done.
-   */
-  async setList(username: string, { name, before, rooms }: ListOfChatsDto) {
-    const all = await this.members.find({ username });
-    const wanted = new Set(rooms);
-    const same = (a: string, b?: string) =>
-      a.toLowerCase() === b?.toLowerCase();
-    const others = new Set(
-      all
-        .flatMap((member) => member.lists ?? [])
-        .filter((l) => !same(l, before)),
-    );
-    if (wanted.size) {
-      const taken = [...others].find((list) => same(list, name));
-      if (taken) {
-        throw new ConflictException(`You have a list called ${taken} already`);
-      }
-      if (others.size >= MAX_LISTS) throw tooManyLists();
-    }
-    const changes = all.flatMap((member) => {
-      const old = member.lists ?? [];
-      const lists = old.filter((list) => !same(list, before));
-      const on = wanted.has(member.room);
-      if (on) lists.push(name);
-      if (on && lists.length > MAX_LISTS_PER_CHAT) {
-        throw new BadRequestException(
-          `A chat can be on up to ${MAX_LISTS_PER_CHAT} lists, and one of these is already`,
-        );
-      }
-      if (lists.join('\n') === old.join('\n')) return [];
-      const update = lists.length
-        ? { $set: { lists } }
-        : { $unset: { lists: 1 } };
-      return [{ updateOne: { filter: { _id: member._id }, update } }];
-    });
-    if (!changes.length) return;
-    await this.members.bulkWrite(changes);
-    this.live.toUser(username, 'rooms');
-  }
-
-  /** "work" goes on the list "Work" when there is one. */
-  private async putOnLists(member: MemberDocument, wanted: string[]) {
-    const known: string[] = await this.members.distinct('lists', {
-      username: member.username,
-    });
-    const names = wanted.map(
-      (name) =>
-        known.find((other) => other.toLowerCase() === name.toLowerCase()) ??
-        name,
-    );
-    if (new Set([...known, ...names]).size > MAX_LISTS) {
-      throw tooManyLists();
-    }
-    member.lists = names.length ? names : undefined;
-  }
-
   /** People someone writes with or shares a group with, the closest first. */
   async known(username: string): Promise<PublicUser[]> {
     const all = await this.members.find({ username }).distinct('room');
@@ -503,22 +411,6 @@ export class MembersService implements OnModuleInit {
         icon: group.icon,
         picture: group.picture ?? null,
       }));
-  }
-
-  /** Chats that were muted for some hours tell people about messages again. */
-  async endQuiet() {
-    const over = await this.members.find({ quietUntil: { $lte: new Date() } });
-    for (const { _id, username, quietUntil, notifyAfter } of over) {
-      // Not when it was changed in this very moment.
-      const { modifiedCount } = await this.members.updateOne(
-        { _id, quietUntil },
-        {
-          $set: { notify: notifyAfter ?? 'all' },
-          $unset: { quietUntil: 1, notifyAfter: 1 },
-        },
-      );
-      if (modifiedCount) this.live.toUser(username, 'rooms');
-    }
   }
 
   // ---- Invitations ----
@@ -585,12 +477,13 @@ export class MembersService implements OnModuleInit {
     );
     return members
       .filter((member) => people.has(member.username))
-      .map((member) => ({
-        user: people.get(member.username)!,
-        role: member.role,
-        mutedUntil: mutedUntil(member)?.toISOString() ?? null,
-        online: online.has(member.username),
-      }));
+      .map((member) =>
+        viewOf(
+          member,
+          people.get(member.username)!,
+          online.has(member.username),
+        ),
+      );
   }
 
   /** Members among these names, whatever their capital letters. */
@@ -650,20 +543,14 @@ export class MembersService implements OnModuleInit {
   private async announce(member: MemberDocument): Promise<MemberView> {
     const { room, username } = member;
     const people = await this.users.publicOf([username]);
-    const view: MemberView = {
-      user: people.get(username)!,
-      role: member.role,
-      mutedUntil: mutedUntil(member)?.toISOString() ?? null,
-      online: this.live.presence.in(room).includes(username),
-    };
+    const view = viewOf(
+      member,
+      people.get(username)!,
+      this.live.presence.in(room).includes(username),
+    );
     this.live.showMember(room, view);
     // Their own role or mute shows in their room list data.
     this.live.toUser(username, 'rooms');
     return view;
   }
 }
-
-const tooManyLists = () =>
-  new BadRequestException(
-    `You can have up to ${MAX_LISTS} lists. Delete one first`,
-  );
