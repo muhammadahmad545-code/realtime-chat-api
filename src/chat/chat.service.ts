@@ -128,7 +128,7 @@ export class ChatService implements OnModuleInit {
     dto: SendMessageDto,
     from?: Message,
   ): Promise<MessageView> {
-    const { role } = await this.members.needVoice(dto.room, sender);
+    const { role } = await this.members.needPen(dto.room, sender);
     if (!this.sendLimit.allow(sender)) {
       throw tooFast(
         'You are sending messages too quickly. Wait a few seconds.',
@@ -205,7 +205,8 @@ export class ChatService implements OnModuleInit {
     // An event stays until it is over.
     const expiresAt = room?.keepHours
       ? new Date(
-          (event?.startsAt.getTime() ?? Date.now()) + room.keepHours * HOUR_MS,
+          ((event?.endsAt ?? event?.startsAt)?.getTime() ?? Date.now()) +
+            room.keepHours * HOUR_MS,
         )
       : undefined;
     // Names in a forwarded text were meant for the people of another chat.
@@ -329,7 +330,9 @@ export class ChatService implements OnModuleInit {
       username: { $ne: sender },
       ...(everyone
         ? { notify: { $ne: 'off' } }
-        : { $or: [{ notify: 'all' }, called(wanted)] }),
+        : {
+            $or: [{ notify: 'all', archived: { $ne: true } }, called(wanted)],
+          }),
     });
     const blocked = await this.direct.whoBlocked(
       sender,
@@ -368,7 +371,7 @@ export class ChatService implements OnModuleInit {
 
   async edit(username: string, id: string, text: string) {
     const message = await this.find(username, id);
-    const { role } = await this.members.needVoice(message.room, username);
+    const { role } = await this.members.needPen(message.room, username);
     if (message.sender !== username) {
       throw new ForbiddenException('You can only edit your own messages');
     }
@@ -448,6 +451,29 @@ export class ChatService implements OnModuleInit {
     await this.saved.forgetMessages([message._id]);
     await this.reminders.forgetMessages([message._id]);
     return this.showChange(message, 'members');
+  }
+
+  /** Takes any message away for one person. The others notice nothing. */
+  async hide(username: string, id: string) {
+    const message = await this.find(username, id, true);
+    const { _id, room } = message;
+    const changed = await this.messages.findOneAndUpdate(
+      { _id },
+      { $addToSet: { hiddenFor: username } },
+      { returnDocument: 'after' },
+    );
+    await Promise.all([
+      this.notifications.forgetFor(username, room, _id),
+      this.saved.forgetFor(username, room, _id),
+      this.reminders.forgetFor(username, room, _id),
+    ]);
+    this.live.toUser(username, 'messages:gone', { room, ids: [id] });
+    if (!isDirect(room) || !changed) return;
+    const members = await this.memberships.find({ room });
+    // What nobody has any more is of no use.
+    if (members.every((member) => !stillHas(member, changed))) {
+      await this.takeAway({ _id });
+    }
   }
 
   async react(username: string, id: string, emoji: string, on: boolean) {
@@ -798,13 +824,13 @@ export class ChatService implements OnModuleInit {
       { room, username },
       {
         $max: { clearedUpTo: upTo, hiddenUpTo: upTo },
-        $unset: { top: 1, favourite: 1, markedUnread: 1 },
+        $unset: { top: 1, favourite: 1, archived: 1, markedUnread: 1 },
       },
     );
     await Promise.all([
-      this.notifications.forgetUpTo(username, room, upTo),
-      this.saved.forgetUpTo(username, room, upTo),
-      this.reminders.forgetUpTo(username, room, upTo),
+      this.notifications.forgetFor(username, room, { $lte: upTo }),
+      this.saved.forgetFor(username, room, { $lte: upTo }),
+      this.reminders.forgetFor(username, room, { $lte: upTo }),
     ]);
     this.live.toUser(username, 'messages:gone', {
       room,
@@ -869,6 +895,11 @@ export class ChatService implements OnModuleInit {
       { mentions: username },
       { $pull: { mentions: username } },
     );
+    // Someone else may take the name later.
+    await this.messages.updateMany(
+      { hiddenFor: username },
+      { $pull: { hiddenFor: username } },
+    );
     await this.messages.updateMany(
       { 'poll.votes.username': username },
       { $pull: { 'poll.votes': { username } } },
@@ -903,7 +934,7 @@ export class ChatService implements OnModuleInit {
     const member =
       message &&
       (await this.memberships.findOne({ room: message.room, username }));
-    if (!member || !(alsoCleared || stillHas(member, message._id))) {
+    if (!member || !(alsoCleared || stillHas(member, message))) {
       throw new NotFoundException('This message does not exist any more');
     }
     return message;
@@ -956,7 +987,7 @@ const called = (names: string[]) => ({
 
 /** The person who plans it comes. */
 function eventOf(
-  { eventAt, eventPlace }: SendMessageDto,
+  { eventAt, eventMinutes, eventPlace }: SendMessageDto,
   sender: string,
 ): ChatEvent | undefined {
   if (!eventAt) return undefined;
@@ -964,6 +995,9 @@ function eventOf(
   const before = new Date(startsAt.getTime() - REMIND_BEFORE_MS);
   return {
     startsAt,
+    endsAt: eventMinutes
+      ? new Date(startsAt.getTime() + eventMinutes * 60_000)
+      : undefined,
     place: eventPlace ?? '',
     answers: [{ username: sender, answer: 'going' }],
     remindAt: before.getTime() > Date.now() ? before : startsAt,
@@ -972,7 +1006,8 @@ function eventOf(
 
 /** A text and/or a picture or document, a poll or event with its name, or a recording or sticker. */
 function checkContent(content: string, dto: SendMessageDto) {
-  if (dto.eventPlace !== undefined && !dto.eventAt) {
+  const about = dto.eventPlace ?? dto.eventMinutes;
+  if (about !== undefined && !dto.eventAt) {
     throw new BadRequestException('Choose a date and a time');
   }
   const extras = [

@@ -157,6 +157,16 @@ export class ChatController {
     return this.chat.remove(me, id);
   }
 
+  @Post('messages/:id/hide')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Delete any message for yourself only',
+    description: 'What both people of a direct conversation deleted is erased.',
+  })
+  hide(@Me() me: string, @Param() { id }: MessageIdDto) {
+    return this.chat.hide(me, id);
+  }
+
   @Post('messages/:id/reactions')
   @HttpCode(200)
   @ApiOperation({ summary: 'Add an emoji to a message, or take yours back' })

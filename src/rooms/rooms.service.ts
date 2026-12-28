@@ -33,6 +33,7 @@ import {
 import { ChangeRoomDto, CreateRoomDto } from './rooms.dto';
 import {
   Ban,
+  isCleared,
   isDirect,
   Member,
   MemberDocument,
@@ -66,6 +67,8 @@ export interface RoomInfo {
   createdAt: string;
   /** New messages disappear after this many hours. 0 keeps them. */
   keepHours: number;
+  /** Only the owner and admins write. */
+  adminsOnly: boolean;
   /** The other person, when this is a direct conversation. */
   person: PublicUser | null;
 }
@@ -75,6 +78,8 @@ export interface RoomSummary extends RoomInfo {
   /** Kept above the other chats. */
   top: boolean;
   favourite: boolean;
+  /** Put aside, apart from the others. */
+  archived: boolean;
   /** When a mute of your own ends by itself. */
   quietUntil: string | null;
   mutedUntil: string | null;
@@ -101,6 +106,7 @@ const toInfo = (
   memberCount: room.memberCount,
   createdAt: room.createdAt.toISOString(),
   keepHours: room.keepHours,
+  adminsOnly: !!room.adminsOnly,
   person,
 });
 
@@ -200,13 +206,10 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     });
     const [people, last] = await Promise.all([
       this.direct.peopleIn(rooms, username),
-      this.lastIn(rooms),
+      this.lastIn(rooms, byRoom),
     ]);
-    const theirs = last.filter((message) =>
-      stillHas(byRoom.get(message.room)!, message._id),
-    );
     const lastByRoom = new Map(
-      (await this.views.present(theirs)).map((view) => [view.room, view]),
+      (await this.views.present(last)).map((view) => [view.room, view]),
     );
 
     const summaries = await Promise.all(
@@ -218,6 +221,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
           notify: member.notify,
           top: !!member.top,
           favourite: !!member.favourite,
+          archived: !!member.archived,
           quietUntil: member.quietUntil?.toISOString() ?? null,
           marked: !!member.markedUnread,
           mutedUntil: mutedUntil(member)?.toISOString() ?? null,
@@ -235,22 +239,32 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     );
   }
 
-  /** The newest message of each room. */
-  private async lastIn(rooms: RoomDocument[]) {
+  /** The newest message this person has in each room. */
+  private async lastIn(
+    rooms: RoomDocument[],
+    byRoom: Map<string, MemberDocument>,
+  ) {
     const known = rooms.filter((room) => room.lastMessageId);
     const found = await this.messages.find({
       _id: { $in: known.map((room) => room.lastMessageId!) },
     });
-    // Where the newest one disappeared, the one before it takes its place.
-    const there = new Set(found.map((message) => message.room));
+    const theirs = found.filter((message) =>
+      stillHas(byRoom.get(message.room)!, message),
+    );
+    // Where the newest one is gone, the one before it takes its place.
+    const there = new Set(theirs.map((message) => message.room));
     const older = await Promise.all(
       known
-        .filter((room) => !there.has(room.name))
-        .map(({ name }) =>
-          this.messages.findOne({ room: name }).sort({ _id: -1 }),
+        .map((room) => ({ room, member: byRoom.get(room.name)! }))
+        .filter(
+          ({ room, member }) =>
+            !there.has(room.name) && !isCleared(member, room.lastMessageId!),
+        )
+        .map(({ member }) =>
+          this.messages.findOne(readableBy([member])).sort({ _id: -1 }),
         ),
     );
-    return [...found, ...older.flatMap((message) => message ?? [])];
+    return [...theirs, ...older.flatMap((message) => message ?? [])];
   }
 
   private async unread(member: MemberDocument, lastMessageId?: Types.ObjectId) {
@@ -258,7 +272,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     if (
       !lastMessageId ||
       readUpTo?.equals(lastMessageId) ||
-      !stillHas(member, lastMessageId)
+      isCleared(member, lastMessageId)
     ) {
       return { unread: 0, mentions: 0 };
     }
@@ -334,6 +348,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       notify: me.notify,
       top: !!me.top,
       favourite: !!me.favourite,
+      archived: !!me.archived,
       quietUntil: me.quietUntil?.toISOString() ?? null,
       mutedUntil: mutedUntil(me)?.toISOString() ?? null,
       members,

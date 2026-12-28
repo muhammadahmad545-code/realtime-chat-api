@@ -77,6 +77,14 @@ export class AccountController {
     return { ...toProfile(user), blocked, groups };
   }
 
+  @Get('me/known')
+  @ApiOperation({
+    summary: 'People you write with or share a group with, the closest first',
+  })
+  known(@Me() me: string) {
+    return this.members.known(me);
+  }
+
   @Get('me/blocked')
   @ApiOperation({ summary: 'People you blocked' })
   blocked(@Me() me: string) {

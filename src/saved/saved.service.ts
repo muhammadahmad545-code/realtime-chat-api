@@ -8,6 +8,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Message } from '../chat/chat.schemas';
 import { MessageViews } from '../chat/message-views';
+import type { WhichMessages } from '../common/mongo';
 import { DirectService } from '../direct/direct.service';
 import { LiveService } from '../live/live.service';
 import { Member, stillHas } from '../rooms/rooms.schemas';
@@ -71,7 +72,7 @@ export class SavedService implements OnModuleInit {
     });
     const room = message?.room;
     const member = room && (await this.memberships.findOne({ room, username }));
-    if (!member || !stillHas(member, messageId)) {
+    if (!member || !stillHas(member, message)) {
       throw new NotFoundException('This message does not exist any more');
     }
     const all = await this.saved.countDocuments(await this.open(username));
@@ -97,8 +98,9 @@ export class SavedService implements OnModuleInit {
     await this.saved.deleteMany({ messageId: { $in: ids } });
   }
 
-  async forgetUpTo(username: string, room: string, last: Types.ObjectId) {
-    await this.saved.deleteMany({ username, room, messageId: { $lte: last } });
+  /** What one person deleted for themselves. */
+  async forgetFor(username: string, room: string, messageId: WhichMessages) {
+    await this.saved.deleteMany({ username, room, messageId });
   }
 
   async forgetRoom(room: string) {

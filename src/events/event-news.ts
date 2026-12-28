@@ -25,9 +25,10 @@ export class EventNews {
       sender,
       content,
       event,
+      hiddenFor,
     }: Pick<
       Message & { _id: Types.ObjectId },
-      '_id' | 'room' | 'sender' | 'content' | 'event'
+      '_id' | 'room' | 'sender' | 'content' | 'event' | 'hiddenFor'
     >,
     by: string | null,
     news: string,
@@ -47,7 +48,7 @@ export class EventNews {
     ]);
     await this.notifications.add(
       members
-        .filter((member) => stillHas(member, _id))
+        .filter((member) => stillHas(member, { _id, hiddenFor }))
         .map((member) => member.username)
         .filter((username) => !blocked.has(username)),
       {

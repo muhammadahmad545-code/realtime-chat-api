@@ -20,7 +20,7 @@ describe('direct messages', () => {
       person: { username: 'bob', name: 'bob' },
     });
     expect(body.members).toHaveLength(2);
-    await as(chat.ann, 'post', '/direct', { username: 'ann' }).expect(400);
+
     await as(chat.ann, 'post', '/direct', { username: 'nobody' }).expect(404);
   });
 

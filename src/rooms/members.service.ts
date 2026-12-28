@@ -36,6 +36,7 @@ import {
 /** The same answer for a missing and a private room, so private rooms stay hidden. */
 export const NO_ROOM = 'This group does not exist, or it is private';
 const MAX_ROOMS_PER_PERSON = 200;
+const MAX_KNOWN = 50;
 
 export interface MemberView {
   user: PublicUser;
@@ -118,6 +119,18 @@ export class MembersService implements OnModuleInit {
       throw new ForbiddenException('You are muted in this group for now');
     }
     if (isDirect(room)) await this.direct.needOpen(room, username);
+    return member;
+  }
+
+  /** Throws when this person may not write messages here. */
+  async needPen(room: string, username: string) {
+    const member = await this.needVoice(room, username);
+    if (
+      member.role === 'member' &&
+      (await this.rooms.exists({ name: room, adminsOnly: true }))
+    ) {
+      throw new ForbiddenException('Only admins can write in this group');
+    }
     return member;
   }
 
@@ -345,10 +358,48 @@ export class MembersService implements OnModuleInit {
       member.favourite = dto.favourite || undefined;
     }
     if (dto.top !== undefined) member.top = dto.top || undefined;
+    if (dto.archived !== undefined) {
+      member.archived = dto.archived || undefined;
+      if (dto.archived) member.top = undefined;
+    } else if (dto.top) member.archived = undefined;
     // Whoever wants it there wants to see it.
     if (dto.top || dto.favourite) member.hiddenUpTo = undefined;
     await member.save();
     this.live.toUser(username, 'rooms');
+  }
+
+  /** People someone writes with or shares a group with, the closest first. */
+  async known(username: string): Promise<PublicUser[]> {
+    const all = await this.members.find({ username }).distinct('room');
+    // Nobody is told that someone opened a chat with them and has not written yet.
+    const mine = await this.rooms
+      .find({
+        name: { $in: all },
+        $or: [{ pair: { $exists: false } }, { lastMessageId: { $ne: null } }],
+      })
+      .distinct('name');
+    const [found, blocked] = await Promise.all([
+      this.members.aggregate<{ _id: string }>([
+        { $match: { room: { $in: mine }, username: { $ne: username } } },
+        {
+          $group: {
+            _id: '$username',
+            direct: {
+              $max: { $eq: [{ $substrCP: ['$room', 0, 3] }, DIRECT_PREFIX] },
+            },
+            groups: { $sum: 1 },
+          },
+        },
+        { $sort: { direct: -1, groups: -1, _id: 1 } },
+        { $limit: MAX_KNOWN },
+      ]),
+      this.direct.blockedBy(username),
+    ]);
+    const names = found
+      .map(({ _id }) => _id)
+      .filter((name) => !blocked.some((user) => user.username === name));
+    const people = await this.users.publicOf(names);
+    return names.flatMap((name) => people.get(name) ?? []);
   }
 
   /** Groups that both of them are in, which both can see anyway. */

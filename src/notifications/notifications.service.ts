@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
+import type { WhichMessages } from '../common/mongo';
 import { LiveService } from '../live/live.service';
 import { Note, PushService } from '../push/push.service';
 import { Room, titleOf } from '../rooms/rooms.schemas';
@@ -155,11 +156,11 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /** Someone deleted a chat for themselves. Reports still have to be handled. */
-  async forgetUpTo(to: string, room: string, last: Types.ObjectId) {
+  async forgetFor(to: string, room: string, messageId: WhichMessages) {
     await this.forget({
       to,
       room,
-      messageId: { $lte: last },
+      messageId,
       type: { $ne: 'report' },
     });
   }

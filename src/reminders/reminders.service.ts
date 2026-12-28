@@ -11,6 +11,7 @@ import { Message, shortText } from '../chat/chat.schemas';
 import { MessageViews } from '../chat/message-views';
 import { inFuture } from '../common/time';
 import { DirectService } from '../direct/direct.service';
+import type { WhichMessages } from '../common/mongo';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Member, stillHas } from '../rooms/rooms.schemas';
@@ -136,11 +137,12 @@ export class RemindersService implements OnModuleInit {
     people.forEach((username) => this.live.toUser(username, 'reminders'));
   }
 
-  async forgetUpTo(username: string, room: string, last: Types.ObjectId) {
+  /** What one person deleted for themselves. */
+  async forgetFor(username: string, room: string, messageId: WhichMessages) {
     const { deletedCount } = await this.reminders.deleteMany({
       username,
       room,
-      messageId: { $lte: last },
+      messageId,
     });
     if (deletedCount) this.live.toUser(username, 'reminders');
   }
@@ -161,6 +163,6 @@ export class RemindersService implements OnModuleInit {
     });
     const room = message?.room;
     const member = room && (await this.memberships.findOne({ room, username }));
-    return member && stillHas(member, _id) ? message : null;
+    return member && stillHas(member, message) ? message : null;
   }
 }

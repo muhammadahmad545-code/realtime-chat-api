@@ -1,4 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
+import type { Types } from 'mongoose';
+
+/** One message, or all up to one: ids start with the time. */
+export type WhichMessages = Types.ObjectId | { $lte: Types.ObjectId };
 
 /** True when MongoDB refused a write because a unique value already exists. */
 export const isDuplicateKey = (error: unknown) => hasCode(error, 11000);

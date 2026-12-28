@@ -17,6 +17,17 @@ const LIST_SIZE = 50;
 /** Shown a little longer, for people who are late. */
 const STILL_ON_MS = 3 * 60 * 60_000;
 
+/** Until it ends, or for a few hours where nobody said how long it takes. */
+const stillOn = () => ({
+  $or: [
+    { 'event.endsAt': { $gt: new Date() } },
+    {
+      'event.endsAt': { $exists: false },
+      'event.startsAt': { $gt: new Date(Date.now() - STILL_ON_MS) },
+    },
+  ],
+});
+
 /** What happens to an event after it was sent to a chat like any other message. */
 @Injectable()
 export class EventsService {
@@ -41,7 +52,7 @@ export class EventsService {
         _id: message._id,
         deletedAt: { $exists: false },
         'event.cancelledAt': { $exists: false },
-        'event.startsAt': { $gt: new Date(Date.now() - STILL_ON_MS) },
+        ...stillOn(),
       },
       [
         {
@@ -103,7 +114,7 @@ export class EventsService {
     const found = await this.messages
       .find({
         ...readableBy(mine),
-        'event.startsAt': { $gt: new Date(Date.now() - STILL_ON_MS) },
+        $and: [stillOn()],
         'event.cancelledAt': { $exists: false },
         deletedAt: { $exists: false },
       })

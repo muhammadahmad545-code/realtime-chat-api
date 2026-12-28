@@ -60,6 +60,10 @@ export class Room {
   @Prop({ default: 0 })
   keepHours: number;
 
+  /** For news: only the owner and admins write, everyone else reads. */
+  @Prop({ default: false })
+  adminsOnly: boolean;
+
   /** The secret part of the invitation link. Left out of every query unless asked for. */
   @Prop({ select: false })
   inviteCode?: string;
@@ -67,7 +71,7 @@ export class Room {
   @Prop({ type: Types.ObjectId })
   lastMessageId?: Types.ObjectId;
 
-  /** The two people of a direct conversation. */
+  /** The two people of a direct conversation. In your notes to yourself both are you. */
   @Prop({ type: [String], default: undefined })
   people?: string[];
 
@@ -123,6 +127,10 @@ export class Member {
   @Prop({ type: String, enum: NOTIFY })
   notifyAfter?: Notify;
 
+  /** Put aside: apart from the other chats, and quiet unless someone calls them. */
+  @Prop()
+  archived?: boolean;
+
   /** They want to come back to it, although they have read everything. */
   @Prop()
   markedUnread?: boolean;
@@ -149,14 +157,27 @@ export class Member {
 export type MemberDocument = HydratedDocument<Member>;
 export const MemberSchema = SchemaFactory.createForClass(Member);
 
-/** Whether someone in the chat still has this message, or deleted the chat since. */
-export const stillHas = (
+/** Whether someone deleted the chat for themselves after this message. */
+export const isCleared = (
   { clearedUpTo }: Pick<Member, 'clearedUpTo'>,
   id: Types.ObjectId,
-) => !clearedUpTo || id.toString() > clearedUpTo.toString();
+) => !!clearedUpTo && id.toString() <= clearedUpTo.toString();
+
+/** Whether someone in the chat still has this message, or deleted it for themselves. */
+export const stillHas = (
+  member: Pick<Member, 'clearedUpTo' | 'username'>,
+  message: { _id: Types.ObjectId; hiddenFor?: string[] },
+) =>
+  !isCleared(member, message._id) &&
+  !message.hiddenFor?.includes(member.username);
 
 /** Finds the messages someone still has in the chats they are in. */
-export function readableBy(members: Pick<Member, 'room' | 'clearedUpTo'>[]) {
+export const readableBy = (members: Member[]) => ({
+  ...notCleared(members),
+  // Always the same person.
+  hiddenFor: { $ne: members[0]?.username ?? '' },
+});
+function notCleared(members: Member[]) {
   const whole = members.filter((member) => !member.clearedUpTo);
   const all = { room: { $in: whole.map(({ room }) => room) } };
   if (whole.length === members.length) return all;

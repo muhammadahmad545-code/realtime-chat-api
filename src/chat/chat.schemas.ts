@@ -88,6 +88,10 @@ export class ChatEvent {
   @Prop({ type: [SchemaFactory.createForClass(EventAnswer)], default: [] })
   answers: EventAnswer[];
 
+  /** Not known for every event. */
+  @Prop({ type: Date })
+  endsAt?: Date;
+
   /** When to remind the people who come. Taken away once that is done. */
   @Prop({ type: Date })
   remindAt?: Date;
@@ -172,6 +176,10 @@ export class Message {
 
   @Prop({ type: Date })
   pinnedAt?: Date;
+
+  /** People who deleted it for themselves only. */
+  @Prop({ type: [String], default: undefined })
+  hiddenFor?: string[];
 
   /** In chats where messages disappear: when this one does. */
   @Prop({ type: Date })

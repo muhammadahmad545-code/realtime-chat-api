@@ -134,6 +134,13 @@ export class SendMessageDto extends RoomDto {
   @IsISO8601({ strict: true }, { message: 'Choose a date and a time' })
   eventAt?: string;
 
+  @ApiProperty({ required: false, description: 'How long the event takes' })
+  @CanBeMissing()
+  @IsInt()
+  @Min(5)
+  @Max(7 * 24 * 60)
+  eventMinutes?: number;
+
   @ApiProperty({ required: false, maxLength: 120 })
   @CanBeMissing()
   @OneLine()

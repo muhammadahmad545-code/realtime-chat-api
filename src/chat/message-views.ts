@@ -36,6 +36,8 @@ export interface PollView {
 
 export interface EventView {
   startsAt: string;
+  /** Not known for every event. */
+  endsAt: string | null;
   place: string;
   /** Who gave which answer, in the order they answered. */
   answers: Record<Answer, string[]>;
@@ -173,6 +175,7 @@ function answersTo(event: ChatEvent): EventView {
       .map(({ username }) => username);
   return {
     startsAt: event.startsAt.toISOString(),
+    endsAt: event.endsAt?.toISOString() ?? null,
     place: event.place,
     answers: { going: who('going'), maybe: who('maybe'), no: who('no') },
     cancelled: !!event.cancelledAt,

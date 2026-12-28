@@ -63,12 +63,12 @@ export class DirectService implements OnModuleInit {
     await this.blocks.init();
   }
 
-  /** The conversation with someone. The other person sees it once a message is sent. */
+  /**
+   * The conversation with someone. The other person sees it once a message is sent. With
+   * your own name it is a place for notes, which nobody else can see.
+   */
   async open(me: string, other: string): Promise<{ name: string }> {
     const { username } = await this.users.byUsername(other);
-    if (username === me) {
-      throw new BadRequestException('You cannot write to yourself');
-    }
     const pair = pairOf(me, username);
     const known = await this.rooms.findOne({ pair });
     if (known) {
@@ -86,10 +86,11 @@ export class DirectService implements OnModuleInit {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    const room = await this.create(pair, [me, username]);
+    const people = [...new Set([me, username])];
+    const room = await this.create(pair, [me, username], people.length);
     // Also when both people start at the same moment, each of them is added once.
     await this.members.bulkWrite(
-      [me, username].map((person) => ({
+      people.map((person) => ({
         updateOne: {
           filter: { room: room.name, username: person },
           update: {
@@ -103,20 +104,19 @@ export class DirectService implements OnModuleInit {
         },
       })),
     );
-    this.live.subscribe(me, room.name);
-    this.live.subscribe(username, room.name);
+    people.forEach((person) => this.live.subscribe(person, room.name));
     return { name: room.name };
   }
 
-  private async create(pair: string, people: string[]) {
+  private async create(pair: string, people: string[], count: number) {
     const _id = new Types.ObjectId();
     try {
       return await this.rooms.create({
         _id,
         name: DIRECT_PREFIX + _id.toString(),
         visibility: 'private',
-        capacity: 2,
-        memberCount: 2,
+        capacity: count,
+        memberCount: count,
         pair,
         people,
       });
@@ -198,7 +198,13 @@ export class DirectService implements OnModuleInit {
     );
     const people = await this.users.publicOf([...names.values()]);
     return new Map(
-      [...names].map(([room, name]) => [room, people.get(name) ?? GONE]),
+      [...names].map(([room, name]) => {
+        const person = people.get(name) ?? GONE;
+        return [
+          room,
+          name === me ? { ...person, name: `${person.name} (you)` } : person,
+        ];
+      }),
     );
   }
 
@@ -285,8 +291,8 @@ export class DirectService implements OnModuleInit {
   }
 }
 
-const otherOf = (room: Room, me: string) =>
-  room.people?.find((name) => name !== me) ?? NOBODY;
+const otherOf = ({ people }: Room, me: string) =>
+  people?.find((name) => name !== me) ?? people?.[0] ?? NOBODY;
 
 const refused = () =>
   new ForbiddenException('This person does not accept messages from you');

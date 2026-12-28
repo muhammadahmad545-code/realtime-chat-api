@@ -27,29 +27,31 @@ In the code, the addresses and the database a group is called a room.
 - **Profiles**: picture, display name, status and a short description.
 - **Groups**: public groups anyone can find and join, or private groups with an invitation link or personal invitation. Each has a name, an owner, admins, a description, a picture or an emoji and a limit on the number of people. Several groups may have the same name: the server gives each its own address.
 - **Delete a chat for yourself**: it leaves your list and you never see its old messages again, in no list, search or link. The others keep them, and you stay in a group. What both people have deleted from a direct conversation is erased from the database, with its files.
-- **Direct messages**: a conversation between two people. It can be hidden, and people can be blocked.
-- **Messages**: text, pictures, documents, stickers and voice messages, answers, reactions, forwarding, editing, deleting, pinning and search. History comes 50 at a time.
+- **Direct messages**: a conversation between two people. It can be hidden, and people can be blocked. One with yourself is a place for notes.
+- **Announcement groups**: a group can be set so that only the owner and admins write. Everyone else reads, reacts, votes and answers events.
+- **Messages**: text, pictures, documents, stickers and voice messages, answers, reactions, forwarding, editing, deleting for everyone or only for yourself, pinning and search. History comes 50 at a time.
 - **Stickers**: a set that is always there, and up to 50 of your own, made from a picture or kept from a message.
 - **Polls**: one or several answers, votes can be changed, and whoever made a poll or an admin can end it.
-- **Events**: something to meet for, with a time and a place. People say if they come and are reminded half an hour before.
+- **Events**: something to meet for, with a time, a place and, if you like, a length. People say if they come and are reminded half an hour before.
 - **Reminders**: be told about a message again at the time you choose.
 - **Send later**: a message goes out at the time you choose, also when you are offline then.
 - **Disappearing messages**: a group or conversation can delete new messages for everyone after a day, a week or 30 days.
 - **Find things**: search all your chats at once, or list the pictures, documents, recordings and links of one.
-- **For yourself**: star messages for a private list, mark chats as favourites, keep chats at the top, and mark them as unread.
+- **For yourself**: star messages for a private list, mark chats as favourites, keep chats at the top, archive them without notifications, and mark them as unread.
 - **Live**: messages, edits, reactions, typing, who is online, and how far each person has read.
 - **Notifications**: mentions (also of `@everyone`), answers, invitations and reports, with a setting per chat: everything, only mentions, or nothing, for a while or always. Ending a mute brings back what was chosen before. They also reach a closed website through Web Push, and can be paused.
 - **Moderation**: mute, remove or ban people, delete messages, handle reports.
 
 ## Who may do what
 
-| | Member | Admin | Owner |
-|---|---|---|---|
-| Read, write, react, vote, report | yes | yes | yes |
-| Invite people | public groups | yes | yes |
-| Name, picture, description, pins, invitation link, reports, `@everyone`, disappearing messages | | yes | yes |
-| Mute, remove, ban, delete messages, end polls, cancel events | | members | everyone |
-| Roles, private or public, size, hand over, delete | | | yes |
+|                                                                                                               | Member                 | Admin   | Owner    |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------- | ------- | -------- |
+| Read, react, vote, report                                                                                     | yes                    | yes     | yes      |
+| Write                                                                                                         | unless only admins may | yes     | yes      |
+| Invite people                                                                                                 | public groups          | yes     | yes      |
+| Name, picture, description, who may write, pins, invitation link, reports, `@everyone`, disappearing messages |                        | yes     | yes      |
+| Mute, remove, ban, delete messages, end polls, cancel events                                                  |                        | members | everyone |
+| Roles, private or public, size, hand over, delete                                                             |                        |         | yes      |
 
 In a direct conversation both people are members: each can pin messages, change their own, choose whether new ones disappear, and block the other. A blocked person cannot send direct messages or invitations, pin, or be seen typing, and neither of the two sees whether the other is online.
 
@@ -57,29 +59,29 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 
 ## How it works
 
-| Decision | Why |
-|---|---|
-| The token is checked before the socket connects | No event can arrive from someone who is not signed in yet |
-| Every token belongs to a session in the database | Signing out, or ending a sign-in from another device, works at once and also cuts the live connection |
-| Every socket event gets an answer (`{ ok: true, … }` or `{ ok: false, error, status }`) | The app always knows whether something worked |
-| The app gives each message its own id (`clientId`), unique per sender | Trying again after a lost connection never creates a second copy |
-| Joining counts and reserves a place in one database step | The last free place in a room cannot be given out twice |
-| Opening or joining a private room gives the same answer as a room that does not exist | Outsiders are not told which private rooms there are |
-| "Seen" is one read position per person and room | Marking 500 messages as read is one small write, and unread counts come from the same record |
-| People are counted by connection | Closing one of two tabs does not show you as offline |
-| A direct conversation is stored as a private room for two without an owner | Messages, read marks, search and live events work the same, and every permission check applies |
-| Only people who are looking at the public rooms hear about changes there, at most every three seconds | The list stays current without sending every change to everyone |
-| A vote replaces the earlier one in a single database step | Two quick clicks can never leave two votes |
-| Forwarding copies the picture or recording, and says nothing about where it is from | Deleting one message leaves the other, and private rooms stay private |
-| A message for later gets its `clientId` when it is written, and passes all the checks of a normal message when it is sent | It is never sent twice, even after a crash, and never to a room you have left |
-| A room is closed first, then emptied, then deleted | If the server stops halfway it finishes after the restart, and nobody can take over the name with old messages in it |
-| Who is online shows in a direct conversation from the first message on | Nobody can watch someone who does not know about the conversation |
-| Push notifications go through the browser makers' own free services, encrypted for one browser. The keys for it are made by the server on its first start | No account anywhere and no setting to forget |
-| A push is only sent for a sign-in without a page on screen. A hidden page says so itself | Nobody is told twice, and a locked phone does not miss anything while its connection is still ending |
-| Times are kept in the database and checked every three seconds | Nothing is forgotten when the server restarts |
-| Recordings can be fetched in parts (HTTP ranges) | Safari does not play sound without it |
-| Room updates only go to that room's members | Less traffic, and private rooms stay private |
-| Pictures and recordings are stored in MongoDB | Free hosts wipe the disk on every restart |
+| Decision                                                                                                                                                  | Why                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| The token is checked before the socket connects                                                                                                           | No event can arrive from someone who is not signed in yet                                                            |
+| Every token belongs to a session in the database                                                                                                          | Signing out, or ending a sign-in from another device, works at once and also cuts the live connection                |
+| Every socket event gets an answer (`{ ok: true, … }` or `{ ok: false, error, status }`)                                                                   | The app always knows whether something worked                                                                        |
+| The app gives each message its own id (`clientId`), unique per sender                                                                                     | Trying again after a lost connection never creates a second copy                                                     |
+| Joining counts and reserves a place in one database step                                                                                                  | The last free place in a room cannot be given out twice                                                              |
+| Opening or joining a private room gives the same answer as a room that does not exist                                                                     | Outsiders are not told which private rooms there are                                                                 |
+| "Seen" is one read position per person and room                                                                                                           | Marking 500 messages as read is one small write, and unread counts come from the same record                         |
+| People are counted by connection                                                                                                                          | Closing one of two tabs does not show you as offline                                                                 |
+| A direct conversation is stored as a private room for two without an owner                                                                                | Messages, read marks, search and live events work the same, and every permission check applies                       |
+| Only people who are looking at the public rooms hear about changes there, at most every three seconds                                                     | The list stays current without sending every change to everyone                                                      |
+| A vote replaces the earlier one in a single database step                                                                                                 | Two quick clicks can never leave two votes                                                                           |
+| Forwarding copies the picture or recording, and says nothing about where it is from                                                                       | Deleting one message leaves the other, and private rooms stay private                                                |
+| A message for later gets its `clientId` when it is written, and passes all the checks of a normal message when it is sent                                 | It is never sent twice, even after a crash, and never to a room you have left                                        |
+| A room is closed first, then emptied, then deleted                                                                                                        | If the server stops halfway it finishes after the restart, and nobody can take over the name with old messages in it |
+| Who is online shows in a direct conversation from the first message on                                                                                    | Nobody can watch someone who does not know about the conversation                                                    |
+| Push notifications go through the browser makers' own free services, encrypted for one browser. The keys for it are made by the server on its first start | No account anywhere and no setting to forget                                                                         |
+| A push is only sent for a sign-in without a page on screen. A hidden page says so itself                                                                  | Nobody is told twice, and a locked phone does not miss anything while its connection is still ending                 |
+| Times are kept in the database and checked every three seconds                                                                                            | Nothing is forgotten when the server restarts                                                                        |
+| Recordings can be fetched in parts (HTTP ranges)                                                                                                          | Safari does not play sound without it                                                                                |
+| Room updates only go to that room's members                                                                                                               | Less traffic, and private rooms stay private                                                                         |
+| Pictures and recordings are stored in MongoDB                                                                                                             | Free hosts wipe the disk on every restart                                                                            |
 
 ### Security
 
@@ -116,22 +118,22 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 
 Send the token as `Authorization: Bearer <token>`. Try every endpoint in the docs at `/api`.
 
-| Group | Endpoints |
-|---|---|
-| Account | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me`, `/auth/free/:username` · `GET, DELETE /auth/sessions` |
-| People | `GET /users?q=` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete` |
-| Groups | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `PUT, DELETE /rooms/:room/picture` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread`, `clear` · `PUT /rooms/:room/timer` |
-| Direct messages | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username` |
-| Members | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username` |
-| Invitations | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code` |
-| Messages | `POST /chat/send`, `/chat/images`, `/chat/files`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `shared?kind=&before=`, `reports` · `GET /search?q=` |
-| Messages for later | `GET, POST /later` · `PATCH, DELETE /later/:id` · `POST /later/:id/send` |
-| Events | Made with `eventAt` and `eventPlace` in `POST /chat/send` · `GET /events`, `/rooms/:room/events` · `PUT /events/:id/answer` · `POST /events/:id/cancel` |
-| Reminders | `GET /reminders` · `PUT, DELETE /reminders/:id` |
-| Push notifications | `GET, PUT, DELETE /push` · `PUT /push/pause` |
-| Stickers | `GET, POST /stickers` · `POST /stickers/from/:messageId` · `DELETE /stickers/:id` |
-| Starred messages | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id` |
-| Other | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health` |
+| Group              | Endpoints                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account            | `POST /auth/register`, `login`, `recover`, `logout`, `password`, `recovery-code` · `GET /auth/me`, `/auth/free/:username` · `GET, DELETE /auth/sessions`                                                                                                                                                                                                          |
+| People             | `GET /users?q=`, `/users/me/known` · `GET /users/:username` · `PATCH /users/me` · `PUT, DELETE /users/me/avatar` · `POST /users/me/delete`                                                                                                                                                                                                                        |
+| Groups             | `GET, POST /rooms` · `GET /discover?q=` · `GET, PATCH, DELETE /rooms/:room` · `PUT, DELETE /rooms/:room/picture` · `POST /rooms/:room/join`, `leave`, `owner` · `PATCH /rooms/:room/me` · `POST /rooms/:room/read`, `unread`, `clear` · `PUT /rooms/:room/timer`                                                                                                  |
+| Direct messages    | `POST /direct` (gives a name to use as the room) · `POST /direct/:room/hide` · `GET /users/me/blocked` · `PUT, DELETE /users/me/blocked/:username`                                                                                                                                                                                                                |
+| Members            | `PATCH, DELETE /rooms/:room/members/:username` · `GET /rooms/:room/bans` · `DELETE /rooms/:room/bans/:username`                                                                                                                                                                                                                                                   |
+| Invitations        | `GET, POST /rooms/:room/invite` · `POST /rooms/:room/invitations` · `GET, POST /invites/:code`                                                                                                                                                                                                                                                                    |
+| Messages           | `POST /chat/send`, `/chat/images`, `/chat/files`, `/chat/voice` · `GET /chat/:room?before=, after=, around=` · `PATCH, DELETE /chat/messages/:id` · `POST /chat/messages/:id/hide`, `reactions`, `report`, `forward`, `close` · `PUT /chat/messages/:id/pin`, `vote` · `GET /rooms/:room/pins`, `search?q=`, `shared?kind=&before=`, `reports` · `GET /search?q=` |
+| Messages for later | `GET, POST /later` · `PATCH, DELETE /later/:id` · `POST /later/:id/send`                                                                                                                                                                                                                                                                                          |
+| Events             | Made with `eventAt`, `eventPlace` and `eventMinutes` in `POST /chat/send` · `GET /events`, `/rooms/:room/events` · `PUT /events/:id/answer` · `POST /events/:id/cancel`                                                                                                                                                                                           |
+| Reminders          | `GET /reminders` · `PUT, DELETE /reminders/:id`                                                                                                                                                                                                                                                                                                                   |
+| Push notifications | `GET, PUT, DELETE /push` · `PUT /push/pause`                                                                                                                                                                                                                                                                                                                      |
+| Stickers           | `GET, POST /stickers` · `POST /stickers/from/:messageId` · `DELETE /stickers/:id`                                                                                                                                                                                                                                                                                 |
+| Starred messages   | `GET /saved`, `/saved/ids` · `PUT, DELETE /saved/:id`                                                                                                                                                                                                                                                                                                             |
+| Other              | `GET /notifications` · `POST /notifications/read` · `GET /images/:id` · `GET /health`                                                                                                                                                                                                                                                                             |
 
 ## Live events
 
@@ -140,26 +142,26 @@ const socket = io('http://localhost:3000', { auth: { token } });
 const reply = await socket.emitWithAck('join', { room: 'general' });
 ```
 
-| You send | With | |
-|---|---|---|
-| `join` | `room`, `join?` | Opens a room, and joins it if it is public, unless `join` is `false`. Answers with `online` and `readers` (each person's last read message) |
-| `leave` | `room` | Closes it on this device; you stay a member |
-| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `fileId?`, `voiceId?`, `sticker?`, `pollOptions?` or `eventAt?` | Answers with the saved `message` |
-| `typing` | `room`, `typing` | |
-| `seen` | `room`, `messageId` | You have read up to this message |
-| `browse` | `on` | Start or stop hearing about changes to the public rooms |
-| `away` | `on` | The page is hidden, so notifications go to the browser instead |
+| You send  | With                                                                                                                        |                                                                                                                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `join`    | `room`, `join?`                                                                                                             | Opens a room, and joins it if it is public, unless `join` is `false`. Answers with `online` and `readers` (each person's last read message) |
+| `leave`   | `room`                                                                                                                      | Closes it on this device; you stay a member                                                                                                 |
+| `message` | `room`, `content`, `replyTo?`, `clientId?`, and `imageId?`, `fileId?`, `voiceId?`, `sticker?`, `pollOptions?` or `eventAt?` | Answers with the saved `message`                                                                                                            |
+| `typing`  | `room`, `typing`                                                                                                            |                                                                                                                                             |
+| `seen`    | `room`, `messageId`                                                                                                         | You have read up to this message                                                                                                            |
+| `browse`  | `on`                                                                                                                        | Start or stop hearing about changes to the public rooms                                                                                     |
+| `away`    | `on`                                                                                                                        | The page is hidden, so notifications go to the browser instead                                                                              |
 
-| You receive | When | Who gets it |
-|---|---|---|
-| `message`, `typing`, `seen`, `member`, `member:left` | Something happened in the room | People who have it open |
-| `message:update` | A message was edited, deleted, pinned, or got a reaction, a vote or an answer | People who have it open; edits and deletions go to all members |
-| `messages:gone` | Messages disappeared by themselves, or up to `upTo` because you deleted the chat for yourself | All members, or only you |
-| `ready` | This connection now hears everything. Load your lists now, not before | You, on this connection |
-| `room`, `room:update`, `online` | New message, changed room, someone came or went | All members |
-| `profile` | Someone changed their name, picture or status | People who share a room with them |
-| `discover` | Public rooms were added, changed or removed | People who sent `browse` |
-| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `stickers`, `later`, `reminders`, `pause` | Something changed for you | You, on all your devices |
+| You receive                                                                                                                           | When                                                                                                  | Who gets it                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `message`, `typing`, `seen`, `member`, `member:left`                                                                                  | Something happened in the room                                                                        | People who have it open                                        |
+| `message:update`                                                                                                                      | A message was edited, deleted, pinned, or got a reaction, a vote or an answer                         | People who have it open; edits and deletions go to all members |
+| `messages:gone`                                                                                                                       | Messages disappeared by themselves, or you deleted them, or the whole chat up to `upTo`, for yourself | All members, or only you                                       |
+| `ready`                                                                                                                               | This connection now hears everything. Load your lists now, not before                                 | You, on this connection                                        |
+| `room`, `room:update`, `online`                                                                                                       | New message, changed room, someone came or went                                                       | All members                                                    |
+| `profile`                                                                                                                             | Someone changed their name, picture or status                                                         | People who share a room with them                              |
+| `discover`                                                                                                                            | Public rooms were added, changed or removed                                                           | People who sent `browse`                                       |
+| `notification`, `notifications`, `rooms`, `read`, `removed`, `reports`, `blocked`, `saved`, `stickers`, `later`, `reminders`, `pause` | Something changed for you                                                                             | You, on all your devices                                       |
 
 ## Settings
 
@@ -167,14 +169,14 @@ All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_
 
 ### Going online
 
-| Set | To |
-|---|---|
-| `NODE_ENV` | `production` |
-| `MONGODB_URI` | The address of your database, with a user who can only use this one database |
-| `JWT_SECRET` | A new random secret (the command is in `.env.example`). Changing it signs everybody out |
-| `CLIENT_URL` | The exact address of the website, starting with `https://` |
+| Set           | To                                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`    | `production`                                                                                                                                                        |
+| `MONGODB_URI` | The address of your database, with a user who can only use this one database                                                                                        |
+| `JWT_SECRET`  | A new random secret (the command is in `.env.example`). Changing it signs everybody out                                                                             |
+| `CLIENT_URL`  | The exact address of the website, starting with `https://`                                                                                                          |
 | `TRUST_PROXY` | The number of proxies in front of the app, `1` on most hosts. With `0` behind a proxy, all visitors share one sign-in limit; too high, and people can get around it |
-| `STORAGE_MB` | The size of your database plan |
+| `STORAGE_MB`  | The size of your database plan                                                                                                                                      |
 
 Build with `npm ci && npm run build`, start with `npm start`, and let the host check `/health`. Run one copy of the server.
 

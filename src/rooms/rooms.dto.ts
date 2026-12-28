@@ -66,6 +66,14 @@ export class ChangeRoomDto {
   @Min(2, { message: 'A group needs space for at least 2 people' })
   @Max(MAX_MEMBERS, { message: `A group can have up to ${MAX_MEMBERS} people` })
   capacity?: number;
+
+  @ApiProperty({
+    required: false,
+    description: 'Only the owner and admins write; everyone else reads',
+  })
+  @CanBeMissing()
+  @IsBoolean()
+  adminsOnly?: boolean;
 }
 
 export class CreateRoomDto extends OmitType(ChangeRoomDto, ['title']) {
@@ -159,6 +167,14 @@ export class MyRoomDto {
   @CanBeMissing()
   @IsBoolean()
   top?: boolean;
+
+  @ApiProperty({
+    required: false,
+    description: 'Put aside, without notifications unless someone calls you',
+  })
+  @CanBeMissing()
+  @IsBoolean()
+  archived?: boolean;
 }
 
 export class TimerDto {
