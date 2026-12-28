@@ -2,8 +2,8 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User } from '../users/user.schema';
+import { DAY_MS, MB } from './units';
 import { Usage } from './usage.schema';
-import { MB, DAY_MS } from './units';
 
 /**
  * How many bytes may be added in a day. Free databases are small. Making many accounts

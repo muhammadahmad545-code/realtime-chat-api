@@ -1,10 +1,10 @@
 import { HttpException, HttpStatus, StreamableFile } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Readable } from 'stream';
-import { PART_BYTES } from './image-part.schema';
-import { ImagesService } from './images.service';
 import { networkOf } from '../common/address';
 import { takeSoon } from '../common/slots';
+import { PART_BYTES } from './image-part.schema';
+import { ImagesService } from './images.service';
 
 /** For one piece of a file. Whoever is slower than that is cut off. */
 const SLOWEST_PART_MS = 60_000;

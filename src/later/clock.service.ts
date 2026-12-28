@@ -7,9 +7,9 @@ import {
 import { RemovalService } from '../chat/removal.service';
 import { EventsService } from '../events/events.service';
 import { RemindersService } from '../reminders/reminders.service';
+import { MyChatsService } from '../rooms/my-chats.service';
 import { StatusesService } from '../statuses/statuses.service';
 import { LaterService } from './later.service';
-import { MyChatsService } from '../rooms/my-chats.service';
 
 const EVERY_MS = 3000;
 

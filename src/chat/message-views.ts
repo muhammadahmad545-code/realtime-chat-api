@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { GONE, NOBODY, PublicUser, UsersService } from '../users/users.service';
 import {
   Board,
   boardAfter,
@@ -9,6 +8,7 @@ import {
   sideOfMove,
   winningLine,
 } from '../games/rules';
+import { GONE, NOBODY, PublicUser, UsersService } from '../users/users.service';
 import {
   Answer,
   Bill,

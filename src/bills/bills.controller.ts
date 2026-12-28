@@ -1,9 +1,9 @@
 import { Body, Controller, Get, Param, Put } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
-import { BillsService } from './bills.service';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { IdDto } from '../common/rules';
 import { PaidDto } from './bills.dto';
+import { BillsService } from './bills.service';
 
 @ApiTags('Bills')
 @Controller('bills')

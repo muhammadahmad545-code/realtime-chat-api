@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsBoolean, IsString, IsUUID, Length } from 'class-validator';
 import { LIST_ITEM_LENGTH } from '../chat/dto/chat.dto';
-import { OneLine, IdDto } from '../common/rules';
+import { IdDto, OneLine } from '../common/rules';
 
 export class ListItemDto {
   @ApiProperty({ maxLength: 120 })

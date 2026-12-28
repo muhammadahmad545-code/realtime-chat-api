@@ -10,11 +10,11 @@ import {
   UploadedFile,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { MessageStore } from '../chat/message-store';
-import { StickersService } from './stickers.service';
 import { IdDto } from '../common/rules';
 import { needFile, PictureUpload } from '../images/upload';
+import { StickersService } from './stickers.service';
 
 @ApiTags('Stickers')
 @Controller('stickers')

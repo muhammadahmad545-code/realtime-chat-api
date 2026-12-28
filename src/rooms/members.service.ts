@@ -9,12 +9,13 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { randomBytes } from 'crypto';
 import { Model } from 'mongoose';
+import { Message } from '../chat/chat.schemas';
 import { isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
-import { RemindersService } from '../reminders/reminders.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RemindersService } from '../reminders/reminders.service';
 import { PublicUser, UsersService } from '../users/users.service';
 import { ChangeMemberDto } from './rooms.dto';
 import {
@@ -31,7 +32,6 @@ import {
   Room,
   titleOf,
 } from './rooms.schemas';
-import { Message } from '../chat/chat.schemas';
 
 /** The same answer for a missing and a private room, so private rooms stay hidden. */
 export const NO_ROOM = 'This group does not exist, or it is private';

@@ -6,12 +6,12 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Message, MessageDocument, NOT_DELETED } from '../chat/chat.schemas';
+import { goneAfter } from '../chat/message-content';
 import { MessageStore } from '../chat/message-store';
 import { payerOf } from '../chat/message-views';
 import { MembersService } from '../rooms/members.service';
 import { readableBy, Room } from '../rooms/rooms.schemas';
 import { NOBODY } from '../users/users.service';
-import { goneAfter } from '../chat/message-content';
 
 const LIST_SIZE = 100;
 const NOT_PAID = { paidAt: { $exists: false } };

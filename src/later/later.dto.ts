@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, Length } from 'class-validator';
+import { CanBeMissing, IsMoment, MAX_TEXT, Trim } from '../common/rules';
 import { RoomDto } from '../rooms/rooms.dto';
-import { CanBeMissing, Trim, IsMoment, MAX_TEXT } from '../common/rules';
 
 const LENGTH = `A message needs 1 to ${MAX_TEXT} characters`;
 

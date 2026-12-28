@@ -23,8 +23,8 @@ import { LiveService } from '../live/live.service';
 import { PushService } from '../push/push.service';
 import { UserDocument } from '../users/user.schema';
 import {
-  Profile,
   isReserved,
+  Profile,
   toProfile,
   UsersService,
 } from '../users/users.service';

@@ -8,10 +8,10 @@ import {
   Put,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
-import { RemindersService } from './reminders.service';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { IdDto } from '../common/rules';
 import { ReminderDto } from './reminders.dto';
+import { RemindersService } from './reminders.service';
 
 @ApiTags('Reminders')
 @Controller('reminders')

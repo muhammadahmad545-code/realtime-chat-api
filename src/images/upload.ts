@@ -1,24 +1,24 @@
 import {
   applyDecorators,
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   Injectable,
   UseGuards,
   UseInterceptors,
-  BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
+import { ApiBody, ApiConsumes } from '@nestjs/swagger';
+import { networkOf } from '../common/address';
+import { tooFast } from '../common/rate-limiter';
+import { takeSoon } from '../common/slots';
+import { cutOffWhenStuck } from '../slow-requests';
 import {
   ImagesService,
   MAX_DOCUMENT_BYTES,
   MAX_IMAGE_BYTES,
 } from './images.service';
-import { cutOffWhenStuck } from '../slow-requests';
-import { networkOf } from '../common/address';
-import { takeSoon } from '../common/slots';
-import { tooFast } from '../common/rate-limiter';
-import { ApiBody, ApiConsumes } from '@nestjs/swagger';
 
 /** Around the file: the names of the fields and the like. */
 const WRAPPING_BYTES = 10_000;

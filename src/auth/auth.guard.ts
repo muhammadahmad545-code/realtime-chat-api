@@ -1,15 +1,15 @@
 import {
+  applyDecorators,
   CanActivate,
   createParamDecorator,
   ExecutionContext,
   Injectable,
-  applyDecorators,
   UseGuards,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { AuthService, Session } from './auth.service';
 import { ApiBearerAuth } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { AuthService, Session } from './auth.service';
 
 type SignedInRequest = Request & { session: Session };
 

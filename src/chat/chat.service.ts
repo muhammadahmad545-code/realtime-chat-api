@@ -27,9 +27,9 @@ import {
   filesIn,
   Message,
   MessageDocument,
+  NOT_DELETED,
   shortText,
   Vote,
-  NOT_DELETED,
 } from './chat.schemas';
 import { SendMessageDto } from './dto/chat.dto';
 import {

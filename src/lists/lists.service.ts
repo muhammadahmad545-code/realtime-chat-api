@@ -2,9 +2,9 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Message, MessageDocument, NOT_DELETED } from '../chat/chat.schemas';
+import { MAX_LIST_ITEMS } from '../chat/dto/chat.dto';
 import { newItem } from '../chat/message-content';
 import { MessageStore } from '../chat/message-store';
-import { MAX_LIST_ITEMS } from '../chat/dto/chat.dto';
 import { MembersService } from '../rooms/members.service';
 
 /** What happens to a list after it was sent to a chat like any other message. */

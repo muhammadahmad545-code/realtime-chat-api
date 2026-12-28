@@ -2,12 +2,12 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Answer, Message, NOT_DELETED } from '../chat/chat.schemas';
-import { messageGone, MessageStore } from '../chat/message-store';
 import { MAX_EVENT_MINUTES } from '../chat/dto/chat.dto';
+import { messageGone, MessageStore } from '../chat/message-store';
+import { replaceMine } from '../common/mongo';
 import { MembersService } from '../rooms/members.service';
 import { readableBy } from '../rooms/rooms.schemas';
 import { CANCELLED, EventNews } from './event-news';
-import { replaceMine } from '../common/mongo';
 
 const LIST_SIZE = 50;
 /** Shown a little longer, for people who are late. */

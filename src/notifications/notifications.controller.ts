@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { NotificationsService } from './notifications.service';
 
 @ApiTags('Notifications')

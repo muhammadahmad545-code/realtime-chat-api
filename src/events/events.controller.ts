@@ -8,11 +8,11 @@ import {
   Put,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
-import { RoomDto } from '../rooms/rooms.dto';
-import { EventsService } from './events.service';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { IdDto } from '../common/rules';
+import { RoomDto } from '../rooms/rooms.dto';
 import { AnswerDto } from './events.dto';
+import { EventsService } from './events.service';
 
 @ApiTags('Events')
 @Controller()

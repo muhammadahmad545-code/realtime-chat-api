@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Put } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { CurrentSession, Me, ForSignedIn } from '../auth/auth.guard';
+import { CurrentSession, ForSignedIn, Me } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
 import type { Session } from '../auth/auth.service';
 import { PauseDto, QuietHoursDto, SubscribeDto } from './push.dto';

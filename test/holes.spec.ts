@@ -5,6 +5,7 @@ import { Model } from 'mongoose';
 import { AuthService } from '../src/auth/auth.service';
 import { SignIn } from '../src/auth/session.schema';
 import { Message } from '../src/chat/chat.schemas';
+import { Slots } from '../src/common/slots';
 import { DirectService } from '../src/direct/direct.service';
 import { ImagePart } from '../src/images/image-part.schema';
 import { Image } from '../src/images/image.schema';
@@ -12,7 +13,6 @@ import {
   ImagesService,
   MAX_BYTES_FIRST_DAY,
 } from '../src/images/images.service';
-import { Slots } from '../src/common/slots';
 import { ClockService } from '../src/later/clock.service';
 import { Later } from '../src/later/later.schema';
 import { MAX_CONNECTIONS } from '../src/live/live.service';

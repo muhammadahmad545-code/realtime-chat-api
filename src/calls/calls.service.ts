@@ -15,11 +15,11 @@ import { APP_CONFIG, AppConfig } from '../config';
 import { DirectService } from '../direct/direct.service';
 import type { ChatSocket } from '../live/live.service';
 import { LiveService } from '../live/live.service';
+import { tagOf } from '../notifications/notifications.service';
 import { PushService } from '../push/push.service';
 import { MembersService } from '../rooms/members.service';
 import { isDirect } from '../rooms/rooms.schemas';
 import { PublicUser, UsersService } from '../users/users.service';
-import { tagOf } from '../notifications/notifications.service';
 
 interface Side {
   username: string;

@@ -8,10 +8,10 @@ import {
   Post,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
-import { StatusesService } from './statuses.service';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { IdDto } from '../common/rules';
 import { NewStatusDto } from './statuses.dto';
+import { StatusesService } from './statuses.service';
 
 @ApiTags('Status')
 @Controller('statuses')

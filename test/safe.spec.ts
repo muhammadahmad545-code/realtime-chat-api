@@ -4,8 +4,8 @@ import { CallsService } from '../src/calls/calls.service';
 import { networkOf } from '../src/common/address';
 import { DAILY, UsageService } from '../src/common/usage.service';
 import { LaterService } from '../src/later/later.service';
-import { Member } from '../src/rooms/rooms.schemas';
 import { MembersService } from '../src/rooms/members.service';
+import { Member } from '../src/rooms/rooms.schemas';
 import { ask, next, PASSWORD, startApp, useChat } from './helpers';
 
 /** Holes that a security check found before the app went online. */

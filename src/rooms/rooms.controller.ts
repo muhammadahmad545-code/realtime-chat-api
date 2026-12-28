@@ -12,15 +12,17 @@ import {
   UploadedFile,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
+import { ForSignedIn, Me } from '../auth/auth.guard';
+import { SearchMessagesDto, SharedDto } from '../chat/dto/chat.dto';
 import { ReadingService } from '../chat/reading.service';
 import { RemovalService } from '../chat/removal.service';
-import { ReportsService } from './reports.service';
-import { SearchMessagesDto, SharedDto } from '../chat/dto/chat.dto';
 import { SearchLimit } from '../common/rate-limiter';
+import { needFile, PictureUpload } from '../images/upload';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SearchDto } from '../users/users.dto';
 import { MembersService } from './members.service';
+import { MyChatsService } from './my-chats.service';
+import { ReportsService } from './reports.service';
 import {
   ChangeMemberDto,
   ChangeRoomDto,
@@ -36,8 +38,6 @@ import {
   UsernameDto,
 } from './rooms.dto';
 import { RoomsService } from './rooms.service';
-import { needFile, PictureUpload } from '../images/upload';
-import { MyChatsService } from './my-chats.service';
 
 @ApiTags('Groups and chats')
 @Controller()

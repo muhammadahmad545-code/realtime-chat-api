@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { UsersModule } from '../users/users.module';
 import {
   PushKeys,
   PushKeysSchema,
@@ -7,7 +8,6 @@ import {
   SubscriptionSchema,
 } from './push.schemas';
 import { PushService } from './push.service';
-import { UsersModule } from '../users/users.module';
 
 @Global()
 @Module({

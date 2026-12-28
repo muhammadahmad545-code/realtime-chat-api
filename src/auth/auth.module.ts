@@ -1,13 +1,13 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { MongooseModule } from '@nestjs/mongoose';
+import { LimitsModule } from '../common/limits.module';
 import { APP_CONFIG, AppConfig } from '../config';
 import { ImagesModule } from '../images/images.module';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { SignIn, SignInSchema } from './session.schema';
-import { LimitsModule } from '../common/limits.module';
 
 @Module({
   imports: [

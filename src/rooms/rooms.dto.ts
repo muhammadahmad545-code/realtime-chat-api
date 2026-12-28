@@ -18,8 +18,8 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { IsEmoji } from '../common/emoji';
-import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
 import { CanBeMissing, OneLine, OneLines, Trim } from '../common/rules';
+import { KEEP_HOURS, MAX_MEMBERS, NOTIFY, Notify } from './rooms.schemas';
 
 /** A group, or a conversation between two people. */
 const ANY_NAME = /^([a-z0-9][a-z0-9-]{0,29}|dm\.[0-9a-f]{24})$/;

@@ -16,15 +16,14 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { Me, ForSignedIn } from '../auth/auth.guard';
+import { ForSignedIn, Me } from '../auth/auth.guard';
+import { IdDto } from '../common/rules';
 import { ImagesService, MAX_DOCUMENT_BYTES } from '../images/images.service';
 import { sendFile } from '../images/send-file';
-import { needFile, PictureUpload, OneFile } from '../images/upload';
-import { ReportDto, RoomDto } from '../rooms/rooms.dto';
+import { needFile, OneFile, PictureUpload } from '../images/upload';
 import { ReportsService } from '../rooms/reports.service';
+import { ReportDto, RoomDto } from '../rooms/rooms.dto';
 import { ChatService } from './chat.service';
-import { ReadingService } from './reading.service';
-import { RemovalService } from './removal.service';
 import {
   EditMessageDto,
   ForwardDto,
@@ -34,7 +33,8 @@ import {
   SendMessageDto,
   VoteDto,
 } from './dto/chat.dto';
-import { IdDto } from '../common/rules';
+import { ReadingService } from './reading.service';
+import { RemovalService } from './removal.service';
 
 @ApiTags('Messages')
 @Controller('chat')

@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn } from 'class-validator';
-import { ANSWERS, Answer } from '../chat/chat.schemas';
+import { Answer, ANSWERS } from '../chat/chat.schemas';
 import { CanBeMissing } from '../common/rules';
 
 export class AnswerDto {

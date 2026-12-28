@@ -21,18 +21,18 @@ import {
   Min,
 } from 'class-validator';
 import { IsEmoji } from '../../common/emoji';
+import {
+  CanBeMissing,
+  IsMoment,
+  MAX_TEXT,
+  OneLine,
+  OneLines,
+  PictureDto,
+  Trim,
+} from '../../common/rules';
 import { GAMES } from '../../games/rules';
 import type { GameKind } from '../../games/rules';
 import { RoomDto } from '../../rooms/rooms.dto';
-import {
-  CanBeMissing,
-  OneLine,
-  OneLines,
-  Trim,
-  PictureDto,
-  IsMoment,
-  MAX_TEXT,
-} from '../../common/rules';
 
 /** Five minutes. */
 const MAX_VOICE_SECONDS = 300;

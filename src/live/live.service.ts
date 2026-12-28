@@ -1,6 +1,6 @@
-import { isDirect } from '../rooms/rooms.schemas';
 import { Injectable } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
+import { isDirect } from '../rooms/rooms.schemas';
 import { Presence } from './presence';
 
 export interface SocketData {

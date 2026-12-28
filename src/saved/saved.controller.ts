@@ -1,8 +1,8 @@
 import { Controller, Delete, Get, HttpCode, Param, Put } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
-import { SavedService } from './saved.service';
+import { ForSignedIn, Me } from '../auth/auth.guard';
 import { IdDto } from '../common/rules';
+import { SavedService } from './saved.service';
 
 @ApiTags('Saved messages')
 @Controller('saved')

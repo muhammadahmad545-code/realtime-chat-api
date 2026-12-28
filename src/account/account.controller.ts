@@ -13,21 +13,21 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ConfirmDto } from '../auth/auth.dto';
-import { CurrentUser, Me, ForSignedIn } from '../auth/auth.guard';
+import { CurrentUser, ForSignedIn, Me } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
+import { LimitAttempts } from '../auth/limit-attempts';
 import { SearchLimit } from '../common/rate-limiter';
 import { DirectService } from '../direct/direct.service';
-import { StatusesService } from '../statuses/statuses.service';
+import { needFile, PictureUpload } from '../images/upload';
 import { LiveService } from '../live/live.service';
 import { MembersService } from '../rooms/members.service';
+import { MyChatsService } from '../rooms/my-chats.service';
 import { ListOfChatsDto, UsernameDto } from '../rooms/rooms.dto';
+import { StatusesService } from '../statuses/statuses.service';
 import { UserDocument } from '../users/user.schema';
 import { PrivacyDto, ProfileDto, SearchDto } from '../users/users.dto';
 import { privacyOf, toProfile, UsersService } from '../users/users.service';
-import { LimitAttempts } from '../auth/limit-attempts';
-import { needFile, PictureUpload } from '../images/upload';
 import { AccountService } from './account.service';
-import { MyChatsService } from '../rooms/my-chats.service';
 
 /** Your own profile, other people's profiles, and leaving for good. */
 @ApiTags('People')

@@ -9,10 +9,10 @@ import {
   Post,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Me, ForSignedIn } from '../auth/auth.guard';
+import { ForSignedIn, Me } from '../auth/auth.guard';
+import { IdDto } from '../common/rules';
 import { ChangeLaterDto, SendLaterDto } from './later.dto';
 import { LaterService } from './later.service';
-import { IdDto } from '../common/rules';
 
 @ApiTags('Messages for later')
 @Controller('later')

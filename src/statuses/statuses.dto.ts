@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, Matches, MaxLength } from 'class-validator';
-import { CanBeMissing, Trim, PictureDto } from '../common/rules';
+import { CanBeMissing, PictureDto, Trim } from '../common/rules';
 
 export class NewStatusDto extends PictureDto {
   @ApiProperty({ required: false, maxLength: 300 })

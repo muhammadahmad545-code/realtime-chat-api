@@ -1,10 +1,10 @@
 import {
   BeforeApplicationShutdown,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
   UnauthorizedException,
-  ForbiddenException,
 } from '@nestjs/common';
 import type { Type } from '@nestjs/common';
 import {
@@ -30,14 +30,14 @@ import { MembersService } from '../rooms/members.service';
 import { RoomDto } from '../rooms/rooms.dto';
 import { UsersService } from '../users/users.service';
 import { ChatService } from './chat.service';
-import { ReadingService } from './reading.service';
 import {
-  SwitchDto,
   OpenRoomDto,
   SeenDto,
   SendMessageDto,
+  SwitchDto,
   TypingDto,
 } from './dto/chat.dto';
+import { ReadingService } from './reading.service';
 
 /** What every event answers with, so the app always knows if it worked. */
 export type Reply<T = object> =
