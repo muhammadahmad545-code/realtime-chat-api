@@ -16,7 +16,8 @@ import {
   MAX_IMAGE_BYTES,
 } from './images.service';
 import { cutOffWhenStuck } from '../slow-requests';
-import { takeSoon } from './slots';
+import { networkOf } from '../common/address';
+import { takeSoon } from '../common/slots';
 
 /** Around the file: the names of the fields and the like. */
 const WRAPPING_BYTES = 10_000;
@@ -48,7 +49,7 @@ export class UploadGuard implements CanActivate {
     );
     const { small, big } = this.images.room;
     const room = length > MAX_IMAGE_BYTES + WRAPPING_BYTES ? big : small;
-    const address = `address ${request.ip ?? ''}`;
+    const address = `address ${networkOf(request)}`;
     const { socket } = request;
     const done = await takeSoon(
       [

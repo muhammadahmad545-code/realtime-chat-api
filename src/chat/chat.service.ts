@@ -13,6 +13,7 @@ import { Model, QueryFilter, Types } from 'mongoose';
 import { containsText, isDuplicateKey, searching } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { StorageService } from '../common/storage.service';
+import { UsageService } from '../common/usage.service';
 import { tidy } from '../common/text';
 import { DirectService } from '../direct/direct.service';
 import { ImagesService } from '../images/images.service';
@@ -67,7 +68,10 @@ const MAX_MENTIONS = 20;
 const SHARED_PAGE = 30;
 const AT_ONCE = 200;
 const HOUR_MS = 60 * 60_000;
-const MAX_MESSAGES_PER_DAY = 3000;
+/** What a small message really takes in the database, with its indexes. */
+const LEAST_BYTES = 1000;
+/** Longer pages are cut here, so that one answer never fills the memory. */
+const MAX_PAGE_LENGTH = 300_000;
 const REMIND_BEFORE_MS = 30 * 60_000;
 const UNPAID = { paidAt: { $exists: false } };
 const EVERYONE = /(?<![\w@.-])@everyone(?![\w-])/i;
@@ -95,10 +99,6 @@ export function namesIn(text: string): string[] {
 @Injectable()
 export class ChatService implements OnModuleInit {
   private readonly sendLimit = new RateLimiter(10, 10_000);
-  private readonly dayLimit = new RateLimiter(
-    MAX_MESSAGES_PER_DAY,
-    24 * HOUR_MS,
-  );
   private readonly reportLimit = new RateLimiter(10, 10 * 60_000);
   private readonly changeLimit = new RateLimiter(40, 10_000);
   private readonly everyoneLimit = new RateLimiter(5, 10 * 60_000);
@@ -123,6 +123,7 @@ export class ChatService implements OnModuleInit {
     private readonly statuses: StatusesService,
     private readonly push: PushService,
     private readonly storage: StorageService,
+    private readonly usage: UsageService,
     private readonly live: LiveService,
   ) {}
 
@@ -145,7 +146,8 @@ export class ChatService implements OnModuleInit {
       );
     }
     // Not "too many requests": the website tries that again by itself.
-    if (this.dayLimit.isFull(sender)) {
+    const bytes = LEAST_BYTES + Buffer.byteLength(JSON.stringify(dto)) * 3;
+    if (!(await this.usage.add(sender, 'text', bytes))) {
       throw new ForbiddenException(
         'You have sent too many messages today. Please try again tomorrow',
       );
@@ -158,7 +160,6 @@ export class ChatService implements OnModuleInit {
       from,
     );
     if (!created) return message;
-    this.dayLimit.allow(sender);
     this.showNew(message);
     await this.tellPeople(message, title);
     return message;
@@ -219,18 +220,14 @@ export class ChatService implements OnModuleInit {
     const earlier = await this.findSent(sender, dto.clientId);
     if (earlier) return { message: earlier, created: false, title: '' };
 
-    if (
+    // It may have been deleted while they were writing. The answer still counts.
+    const quoted =
       dto.replyTo &&
-      !(await this.messages.exists({
+      (await this.messages.exists({
         _id: new Types.ObjectId(dto.replyTo),
         room: dto.room,
         deletedAt: { $exists: false },
-      }))
-    ) {
-      throw new BadRequestException(
-        'The message you are replying to was deleted',
-      );
-    }
+      }));
     if (dto.once || dto.game) await this.needPartner(dto, sender);
     const bill = await this.billOf(dto, sender);
     const everyone = !from && callsEveryone(content, dto.room, role);
@@ -239,10 +236,8 @@ export class ChatService implements OnModuleInit {
     }
     const room = await this.rooms.findOne({ name: dto.room });
     // An event stays until it is over, and a bill until everyone has paid.
-    const expiresAt =
-      room && !bill
-        ? goneAfter(room, event?.endsAt ?? event?.startsAt)
-        : undefined;
+    const goesAt = room && goneAfter(room, event?.endsAt ?? event?.startsAt);
+    if (bill) bill.disappears = !!goesAt;
     // Names in a forwarded text were meant for the people of another chat.
     const mentions = from
       ? undefined
@@ -292,8 +287,8 @@ export class ChatService implements OnModuleInit {
         clientId: dto.clientId,
         mentions,
         everyone: everyone || undefined,
-        expiresAt,
-        replyTo: dto.replyTo ? new Types.ObjectId(dto.replyTo) : undefined,
+        expiresAt: (!bill && goesAt) || undefined,
+        replyTo: quoted ? quoted._id : undefined,
         ...files,
         sticker,
         poll: dto.pollOptions && {
@@ -472,6 +467,12 @@ export class ChatService implements OnModuleInit {
     // Every message there is for the other person already.
     if (isDirect(room)) return;
     const names = everyone ? all : all.filter((name) => wanted.includes(name));
+    await this.notify(message, names);
+  }
+
+  /** On their activity page: someone wrote their name or answered them. */
+  private async notify(message: MessageView, names: string[]) {
+    const { room, sender, mentions, everyone } = message;
     const isCalled = (name: string) => everyone || mentions.includes(name);
     const details = {
       room,
@@ -529,7 +530,28 @@ export class ChatService implements OnModuleInit {
       shortText(changed),
       everyone ? undefined : (mentions ?? []),
     );
-    return this.showChange(changed, 'members');
+    const view = await this.showChange(changed, 'members');
+    await this.tellNewNames(view, message.mentions ?? []);
+    return view;
+  }
+
+  /** A name that was only written when the message was changed. */
+  private async tellNewNames(message: MessageView, before: string[]) {
+    const { room, sender, mentions } = message;
+    const names = mentions.filter(
+      (name) => name !== sender && !before.includes(name),
+    );
+    if (!names.length || isDirect(room)) return;
+    const [listening, blocked] = await Promise.all([
+      this.memberships.find({ room, ...called(names) }),
+      this.direct.whoBlocked(sender, names),
+    ]);
+    await this.notify(
+      message,
+      listening
+        .map(({ username }) => username)
+        .filter((name) => !blocked.has(name)),
+    );
   }
 
   /** Your own messages, or for admins those of people with a lower role. */
@@ -643,7 +665,9 @@ export class ChatService implements OnModuleInit {
     const chat = await this.rooms.findOne({ name: room });
     const isOpen = { 'bill.shares': { $elemMatch: UNPAID } };
     const paid = !!bill?.shares.every((share) => share.paidAt);
-    const expiresAt = paid && chat ? goneAfter(chat) : undefined;
+    // Bills from before that was turned on stay, like all other messages.
+    const expiresAt =
+      paid && chat && bill?.disappears ? goneAfter(chat) : undefined;
     // Somebody may have changed it in the meantime.
     await this.messages.updateOne(
       paid ? { _id, $nor: [isOpen] } : { _id, ...isOpen },
@@ -875,8 +899,13 @@ export class ChatService implements OnModuleInit {
       })
       .sort({ _id: older ? -1 : 1 })
       .limit(size + 1);
-    const more = found.length > size;
-    const page = found.slice(0, size);
+    let length = 0;
+    const fits = found.findIndex(
+      (message, i) =>
+        i > 0 && (length += JSON.stringify(message).length) > MAX_PAGE_LENGTH,
+    );
+    const page = found.slice(0, fits < 0 ? size : Math.min(fits, size));
+    const more = found.length > page.length;
     return { found: older ? page.reverse() : page, more };
   }
 
@@ -1239,11 +1268,16 @@ export class ChatService implements OnModuleInit {
   }
 }
 
-/** In the text, in the name of the document, or on the checklist. */
+/** Everything in a message that people wrote themselves. */
+const SEARCHED = [
+  'content',
+  'file.name',
+  'list.items.text',
+  'poll.options',
+  'event.place',
+];
 const says = (text: string) => ({
-  $or: ['content', 'file.name', 'list.items.text'].map((where) => ({
-    [where]: containsText(text),
-  })),
+  $or: SEARCHED.map((where) => ({ [where]: containsText(text) })),
 });
 
 const called = (names: string[]) => ({

@@ -12,7 +12,7 @@ import {
   ImagesService,
   MAX_BYTES_FIRST_DAY,
 } from '../src/images/images.service';
-import { Slots } from '../src/images/slots';
+import { Slots } from '../src/common/slots';
 import { ClockService } from '../src/later/clock.service';
 import { Later } from '../src/later/later.schema';
 import { MAX_CONNECTIONS } from '../src/live/live.service';

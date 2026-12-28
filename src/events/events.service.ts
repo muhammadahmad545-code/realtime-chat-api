@@ -7,6 +7,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Answer, Message } from '../chat/chat.schemas';
 import { ChatService } from '../chat/chat.service';
+import { MAX_EVENT_MINUTES } from '../chat/dto/chat.dto';
 import { MessageViews } from '../chat/message-views';
 import { DirectService } from '../direct/direct.service';
 import { MembersService } from '../rooms/members.service';
@@ -115,6 +116,10 @@ export class EventsService {
       .find({
         ...readableBy(mine),
         $and: [stillOn()],
+        // Says nothing new, but only with this can the index be used.
+        'event.startsAt': {
+          $gt: new Date(Date.now() - MAX_EVENT_MINUTES * 60_000),
+        },
         'event.cancelledAt': { $exists: false },
         deletedAt: { $exists: false },
       })

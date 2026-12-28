@@ -68,7 +68,9 @@ export class StickersService implements OnModuleInit {
   }
 
   async remove(username: string, image: string) {
-    await this.stickers.deleteOne({ username, image });
+    const mine = await this.stickers.deleteOne({ username, image });
+    // Only one of your own: any other id may be a picture of somebody else.
+    if (!mine.deletedCount) return;
     await this.release([image]);
     this.live.toUser(username, 'stickers');
   }

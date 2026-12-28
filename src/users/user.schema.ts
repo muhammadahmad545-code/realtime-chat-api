@@ -79,6 +79,14 @@ export class User {
   @Prop({ select: false })
   twoStepUsed?: number;
 
+  /** The network the account was made in, unreadable. See UsageService. */
+  @Prop({ select: false })
+  madeFrom?: string;
+
+  /** The account is being deleted: nobody can sign in to it any more. */
+  @Prop()
+  leaving?: boolean;
+
   createdAt: Date;
 }
 
@@ -88,3 +96,5 @@ UserSchema.index(
   { username: 1 },
   { unique: true, collation: IGNORE_CASE, name: 'username_any_case' },
 );
+// Searches that know the exact name cannot use the one above.
+UserSchema.index({ username: 1 });

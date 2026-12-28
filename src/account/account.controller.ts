@@ -181,12 +181,32 @@ export class AccountController {
   ) {
     await this.auth.confirm(user, password);
     const { username } = user;
+    // First: someone who signs in or connects in the meantime would still be there when
+    // another person takes the name.
+    await this.users.setLeaving(user.id, true);
+    try {
+      await this.forget(user);
+    } catch (error) {
+      await this.users.setLeaving(user.id, false);
+      throw error;
+    }
+    this.live.endPerson(username);
+  }
+
+  private async forget(user: UserDocument) {
+    const { username } = user;
     await this.auth.endSessions(user.id);
+    this.live.endPerson(username);
     await this.calls.endOf(username);
     await this.statuses.forgetPerson(username);
     await this.later.forgetPerson(username);
+    const rooms = await this.members.roomsOf(username);
     await this.rooms.forgetPerson(username);
     await this.chat.forgetPerson(username);
+    // Their name was in many messages, votes and bills.
+    for (const { room } of rooms) {
+      this.live.toMembers(room, 'messages:changed', { room });
+    }
     await this.notifications.forgetPerson(username);
     await this.auth.removeAvatar(user);
     // Last: until now nobody else could take the name and with it the messages.

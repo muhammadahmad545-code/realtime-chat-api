@@ -217,6 +217,11 @@ export class LiveService {
     });
   }
 
+  /** Every connection of theirs. Someone else may have this name in a moment. */
+  endPerson(username: string) {
+    this.server.in(user(username)).disconnectSockets(true);
+  }
+
   endSession(id: string) {
     this.server.in(session(id)).disconnectSockets(true);
   }

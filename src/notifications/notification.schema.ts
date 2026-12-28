@@ -46,6 +46,7 @@ export type NotificationDocument = HydratedDocument<Notification>;
 export const NotificationSchema = SchemaFactory.createForClass(Notification);
 NotificationSchema.index({ to: 1, createdAt: -1 });
 NotificationSchema.index({ room: 1 });
+NotificationSchema.index({ messageId: 1 }, { sparse: true });
 // One open invitation per person and room.
 NotificationSchema.index(
   { to: 1, room: 1 },

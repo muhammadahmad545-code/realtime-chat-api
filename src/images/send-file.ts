@@ -3,7 +3,8 @@ import type { Request, Response } from 'express';
 import { Readable } from 'stream';
 import { PART_BYTES } from './image-part.schema';
 import { ImagesService } from './images.service';
-import { takeSoon } from './slots';
+import { networkOf } from '../common/address';
+import { takeSoon } from '../common/slots';
 
 /** For one piece of a file. Whoever is slower than that is cut off. */
 const SLOWEST_PART_MS = 60_000;
@@ -34,7 +35,7 @@ export async function sendFile(
     [
       {
         slots: (size > PART_BYTES ? big : small).out,
-        key: request.ip ?? '',
+        key: networkOf(request),
         size: Math.min(size, PARTS_IN_MEMORY * PART_BYTES),
       },
     ],

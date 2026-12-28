@@ -4,6 +4,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { Server, ServerOptions } from 'socket.io';
+import { fewAtOnce } from './common/few-at-once';
 import { APP_CONFIG, AppConfig } from './config';
 import { noEndlessRequests } from './slow-requests';
 
@@ -34,6 +35,7 @@ export function setupApp(app: NestExpressApplication): AppConfig {
 
   app.set('trust proxy', config.trustProxy);
   app.use(noEndlessRequests);
+  app.use(fewAtOnce());
   app.use(helmet());
   app.enableCors({ origin: config.clientOrigins });
   app.useGlobalPipes(

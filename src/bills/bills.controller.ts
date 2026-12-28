@@ -6,16 +6,17 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
-import { IsBoolean, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsInt, Min } from 'class-validator';
 import { AuthGuard, Me } from '../auth/auth.guard';
 import { MessageIdDto } from '../chat/dto/chat.dto';
 import { BillsService } from './bills.service';
 
 class PaidDto {
-  @ApiProperty({ example: 'ahmad', description: 'Whose part it is' })
-  @IsString()
-  @MaxLength(100)
-  username: string;
+  /** Not a name: people who deleted their account all have the same one. */
+  @ApiProperty({ example: 1, description: 'Which of the shares, from 0' })
+  @IsInt()
+  @Min(0)
+  share: number;
 
   @ApiProperty({ description: 'false when they have not paid after all' })
   @IsBoolean()
@@ -40,8 +41,8 @@ export class BillsController {
   pay(
     @Me() me: string,
     @Param() { id }: MessageIdDto,
-    @Body() { username, paid }: PaidDto,
+    @Body() { share, paid }: PaidDto,
   ) {
-    return this.bills.pay(me, id, username, paid);
+    return this.bills.pay(me, id, share, paid);
   }
 }

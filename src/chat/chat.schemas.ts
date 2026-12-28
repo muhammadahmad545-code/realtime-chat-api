@@ -180,6 +180,10 @@ export class Bill {
 
   @Prop({ type: [SchemaFactory.createForClass(Share)], required: true })
   shares: Share[];
+
+  /** Messages disappeared in this chat when it was sent. */
+  @Prop()
+  disappears?: boolean;
 }
 
 /** The picture can be looked at one time. A little later it is really gone. */
@@ -192,7 +196,8 @@ export class Once {
   openedAt?: Date;
 }
 
-export type CallResult = 'answered' | 'declined' | 'missed';
+/** "failed": it was answered, but the two browsers did not reach each other. */
+export type CallResult = 'answered' | 'declined' | 'missed' | 'failed';
 /** A call that is over. The sender is the person who called. */
 @Schema({ _id: false })
 export class CallRecord {
@@ -350,6 +355,10 @@ MessageSchema.index(
 );
 
 MessageSchema.index({ 'once.openedAt': 1 }, { sparse: true });
+MessageSchema.index(
+  { room: 1, 'bill.amount': 1 },
+  { partialFilterExpression: { 'bill.amount': { $exists: true } } },
+);
 MessageSchema.index({ 'bill.shares.username': 1 }, { sparse: true });
 MessageSchema.index({ 'bill.payer': 1 }, { sparse: true });
 

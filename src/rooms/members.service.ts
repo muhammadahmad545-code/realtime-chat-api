@@ -235,12 +235,15 @@ export class MembersService implements OnModuleInit {
     if (isDirect(room)) {
       throw new BadRequestException('You can hide this conversation instead');
     }
-    if (member.role === 'owner') {
+    // Asked again when removing: they may be made the owner in this very moment.
+    if (
+      member.role === 'owner' ||
+      !(await this.remove(room, username, 'left'))
+    ) {
       throw new BadRequestException(
         'You own this group. Make someone else the owner first, or delete it',
       );
     }
-    await this.remove(room, username, 'left');
   }
 
   async kick(room: string, actor: string, username: string, ban: boolean) {
@@ -609,9 +612,13 @@ export class MembersService implements OnModuleInit {
     room: string,
     username: string,
     reason: 'left' | 'removed' | 'banned',
-  ) {
-    const member = await this.members.findOneAndDelete({ room, username });
-    if (!member) return;
+  ): Promise<boolean> {
+    const member = await this.members.findOneAndDelete({
+      room,
+      username,
+      role: { $ne: 'owner' },
+    });
+    if (!member) return false;
     const until = mutedUntil(member);
     if (until) {
       await this.mutes.updateOne(
@@ -627,6 +634,7 @@ export class MembersService implements OnModuleInit {
     await this.live.drop(username, room, reason);
     for (const act of this.onGone) await act(room, username);
     this.live.publicRoomsChanged();
+    return true;
   }
 
   /** Shows a new member to the others and starts their live updates. */

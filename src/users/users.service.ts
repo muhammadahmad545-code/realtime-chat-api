@@ -73,10 +73,12 @@ export class UsersService implements OnModuleInit {
 
   async onModuleInit() {
     await this.users.init();
+    // The server stopped in the middle of it. They can sign in and try again.
+    await this.users.updateMany({ leaving: true }, { $unset: { leaving: 1 } });
   }
 
   async create(
-    user: Pick<User, 'username' | 'password' | 'recovery'>,
+    user: Pick<User, 'username' | 'password' | 'recovery' | 'madeFrom'>,
   ): Promise<UserDocument> {
     try {
       return await this.users.create(user);
@@ -128,7 +130,7 @@ export class UsersService implements OnModuleInit {
 
   findWithSecrets(username: string) {
     return this.users
-      .findOne({ username })
+      .findOne({ username, leaving: { $ne: true } })
       .collation(IGNORE_CASE)
       .select('+password +recovery +twoStep +twoStepNew');
   }
@@ -268,6 +270,14 @@ export class UsersService implements OnModuleInit {
       avatar ? { $set: { avatar } } : { $unset: { avatar: 1 } },
     );
     return before?.avatar;
+  }
+
+  /** From here on nobody can sign in to it, until it is gone or this is taken back. */
+  async setLeaving(id: string, leaving: boolean) {
+    await this.users.updateOne(
+      { _id: id },
+      leaving ? { $set: { leaving } } : { $unset: { leaving: 1 } },
+    );
   }
 
   async remove(id: string) {

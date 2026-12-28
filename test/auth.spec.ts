@@ -22,6 +22,7 @@ describe('accounts', () => {
 
   const register = (body: object) => t.http().post('/auth/register').send(body);
   const login = (body: object) => t.http().post('/auth/login').send(body);
+  const recover = (body: object) => t.http().post('/auth/recover').send(body);
   const me = (token: string) =>
     t.http().get('/auth/me').set('Authorization', `Bearer ${token}`);
 
@@ -151,8 +152,6 @@ describe('accounts', () => {
   });
 
   describe('recovery code', () => {
-    const recover = (body: object) => t.http().post('/auth/recover').send(body);
-
     it('sets a new password once and ends every sign-in', async () => {
       const lee = await t.register('lee');
       const body = { username: 'LEE', password: 'battery staple' };
@@ -186,23 +185,33 @@ describe('accounts', () => {
     });
   });
 
-  it('stops guessing one account, even from many addresses', async () => {
-    await t.register('target');
+  /** The limit per address is much lower than this one. */
+  it('stops guessing one account from many addresses, also at the same moment', async () => {
+    const target = await t.register('target');
     const guess = (password: string) => login({ username: 'target', password });
-    for (let i = 0; i < 30; i++) await guess(`wrong ${i}`).expect(401);
+    const all = await Promise.all(
+      Array.from({ length: 110 }, (_, i) => guess(`wrong ${i}`)),
+    );
+    expect(all.filter((res) => res.status === 401)).toHaveLength(100);
+    expect(all.filter((res) => res.status === 429)).toHaveLength(10);
     await guess(PASSWORD).expect(429);
     await login({ username: 'ann', password: PASSWORD }).expect(200);
-  });
+    // The owner is not kept out: neither on a device that is signed in, nor with the code.
+    await t
+      .http()
+      .post('/auth/recovery-code')
+      .set('Authorization', bearer(target))
+      .send({ password: PASSWORD })
+      .expect(200, /recoveryCode/);
+  }, 30_000);
 
-  it('counts guesses that come at the same moment', async () => {
-    await t.register('second');
-    const all = await Promise.all(
-      Array.from({ length: 40 }, (_, i) =>
-        login({ username: 'second', password: `wrong ${i}` }),
-      ),
-    );
-    expect(all.filter((res) => res.status === 401)).toHaveLength(30);
-    expect(all.filter((res) => res.status === 429)).toHaveLength(10);
+  it('wrong recovery codes never keep the owner out', async () => {
+    const { code } = await t.register('second');
+    const body = { username: 'second', password: 'battery staple' };
+    for (let i = 0; i < 35; i++) {
+      await recover({ ...body, code: 'AAAAA-AAAAA-AAAAA-AAAAA' }).expect(401);
+    }
+    await recover({ ...body, code }).expect(200);
   });
 
   it('does not count signing in with the right password', async () => {

@@ -42,11 +42,9 @@ describe('message actions', () => {
     expect(first).toMatchObject({ deleted: true, content: '', pinned: false });
     expect(second.replyTo).toMatchObject({ deleted: true, content: '' });
     await as(chat.ann, 'patch', url(message), { content: 'back' }).expect(404);
-    await send({
-      room: 'general',
-      content: 'late',
-      replyTo: message._id,
-    }).expect(400);
+    // Someone was already writing an answer. It is sent without the quote.
+    const late = await say('late', chat.ann, { replyTo: message._id });
+    expect(late).toMatchObject({ content: 'late', replyTo: null });
   });
 
   it('admins can delete messages of members', async () => {
@@ -83,14 +81,39 @@ describe('message actions', () => {
     await react(chat.ann, '<b>').expect(400);
   });
 
-  it('answers must stay in the same room', async () => {
+  it('an answer never shows a message from another room', async () => {
     await makeRoom('other');
     const elsewhere = (await send({ room: 'other', content: 'x' })).body;
-    await send({
-      room: 'general',
-      content: 'y',
-      replyTo: elsewhere._id,
-    }).expect(400);
+    const answer = await say('y', chat.ann, { replyTo: elsewhere._id });
+    expect(answer.replyTo).toBeNull();
+  });
+
+  it('a name that is added later is told once', async () => {
+    const message = await say('hi', chat.ann);
+    const news = async () => (await get('/notifications', chat.bob)).body.items;
+    expect(await news()).toHaveLength(0);
+    for (const content of ['hi @bob', 'hi again @bob']) {
+      await as(chat.ann, 'patch', url(message), { content }).expect(200);
+    }
+    expect(await news()).toMatchObject([
+      { type: 'mention', text: 'hi again @bob' },
+    ]);
+  });
+
+  it('search also finds poll answers and places', async () => {
+    await say('Which film?', chat.ann, { pollOptions: ['Dune', 'Up'] });
+    await say('Match', chat.ann, {
+      eventAt: new Date(Date.now() + 3_600_000).toISOString(),
+      eventPlace: 'Gaddafi Stadium',
+    });
+    for (const [q, content] of [
+      ['dune', 'Which film?'],
+      ['gaddafi', 'Match'],
+    ]) {
+      expect((await get(`/rooms/general/search?q=${q}`)).body).toMatchObject([
+        { content },
+      ]);
+    }
   });
 
   it('pins are listed, the newest first, up to a limit', async () => {

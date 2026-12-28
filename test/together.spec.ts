@@ -133,6 +133,14 @@ describe('games', () => {
     const over = await as(ann, 'post', `/games/${id}/give-up`).expect(200);
     expect(over.body.game).toMatchObject({ end: 'stopped', winner: 'bob' });
 
+    // Also by someone who was muted, or the other one would wait for ever.
+    const last = await start('general');
+    await move(bob, last, 0, 0).expect(200);
+    await as(ann, 'patch', '/rooms/general/members/bob', { muteMinutes: 60 });
+    await move(bob, last, 1, 2).expect(403);
+    await as(bob, 'post', `/games/${last}/give-up`).expect(200);
+    await as(ann, 'patch', '/rooms/general/members/bob', { muteMinutes: 0 });
+
     const offer = await start('general');
     const back = await as(ann, 'post', `/games/${offer}/give-up`).expect(200);
     expect(back.body.game).toMatchObject({ end: 'stopped', winner: null });
@@ -225,8 +233,9 @@ describe('bills', () => {
     billPeople: ['ann', 'bob', 'cat'],
     ...extra,
   });
-  const paid = (who: Account, id: string, username: string, yes = true) =>
-    as(who, 'put', `/bills/${id}/paid`, { username, paid: yes });
+  /** By the place in the list of people, as in `bill` above. */
+  const paid = (who: Account, id: string, share: number, yes = true) =>
+    as(who, 'put', `/bills/${id}/paid`, { share, paid: yes });
 
   it('divides everything, and the payer has paid already', async () => {
     const { bob, cat } = chat;
@@ -244,17 +253,17 @@ describe('bills', () => {
     const { ann, bob, cat } = chat;
     await makeRoom('general', [bob, cat]);
     const { _id } = (await send(bill())).body;
-    await paid(bob, _id, 'cat').expect(403);
-    await paid(ann, _id, 'ann', false).expect(400);
-    await paid(ann, _id, 'dan').expect(400);
+    await paid(bob, _id, 2).expect(403);
+    await paid(ann, _id, 0, false).expect(400);
+    await paid(ann, _id, 3).expect(400);
     const { socket } = await enter(cat);
     const seen = next(socket, 'message:update');
-    await paid(bob, _id, 'bob').expect(200);
+    await paid(bob, _id, 1).expect(200);
     expect((await seen).bill.shares[1].paid).toBe(true);
-    await paid(bob, _id, 'bob').expect(200);
-    const res = await paid(ann, _id, 'cat').expect(200);
+    await paid(bob, _id, 1).expect(200);
+    const res = await paid(ann, _id, 2).expect(200);
     expect(res.body.bill.shares.every((s: any) => s.paid)).toBe(true);
-    const back = await paid(ann, _id, 'cat', false).expect(200);
+    const back = await paid(ann, _id, 2, false).expect(200);
     expect(back.body.bill.shares[2].paid).toBe(false);
   });
 
@@ -276,10 +285,10 @@ describe('bills', () => {
       1, 1, 1,
     ]);
     // Writing the bill down gives no say over the money of others.
-    await paid(ann, _id, 'cat').expect(403);
-    await paid(ann, _id, 'ann').expect(200);
-    await paid(bob, _id, 'cat').expect(200);
-    await paid(bob, _id, 'bob').expect(400);
+    await paid(ann, _id, 1).expect(403);
+    await paid(ann, _id, 0).expect(200);
+    await paid(bob, _id, 1).expect(200);
+    await paid(bob, _id, 2).expect(400);
     expect([await open(ann), await open(bob), await open(cat)]).toEqual([
       0, 0, 0,
     ]);
@@ -300,15 +309,15 @@ describe('bills', () => {
     expect(res.body.bill.shares.some((s: any) => s.paid)).toBe(false);
     const open = async (who: Account) => (await get('/bills', who)).body.length;
     expect([await open(ann), await open(bob)]).toEqual([1, 1]);
-    await paid(bob, _id, 'ann').expect(403);
-    await paid(ann, _id, 'ann').expect(200);
-    await paid(bob, _id, 'bob').expect(200);
+    await paid(bob, _id, 0).expect(403);
+    await paid(ann, _id, 0).expect(200);
+    await paid(bob, _id, 1).expect(200);
     expect([await open(ann), await open(bob), await open(cat)]).toEqual([
       0, 0, 1,
     ]);
     // Whoever made it can help the others.
-    await paid(ann, _id, 'cat').expect(200);
-    await paid(ann, _id, 'ann', false).expect(200);
+    await paid(ann, _id, 2).expect(200);
+    await paid(ann, _id, 0, false).expect(200);
   });
 
   it('refuses what makes no sense', async () => {
@@ -348,7 +357,7 @@ describe('bills', () => {
     expect((await open(ann))[0].message._id).toBe(_id);
     expect((await open(bob))[0].room.person.username).toBe('ann');
     expect(await open(cat)).toEqual([]);
-    await paid(bob, _id, 'bob').expect(200);
+    await paid(bob, _id, 1).expect(200);
     expect(await open(ann)).toEqual([]);
     expect(await open(bob)).toEqual([]);
   });
@@ -359,11 +368,10 @@ describe('bills', () => {
     const people = ['ann', 'bob'];
     const { _id } = (await send(bill({ room, billPeople: people }))).body;
     await as(ann, 'put', '/users/me/blocked/bob').expect(204);
-    await paid(bob, _id, 'bob').expect(200);
-    await paid(ann, _id, 'bob', false).expect(200);
+    await paid(bob, _id, 1).expect(200);
+    await paid(ann, _id, 1, false).expect(200);
     await as(bob, 'post', '/users/me/delete', { password: PASSWORD });
-    const gone = (await history(room)).messages[0].bill.shares[1];
-    await paid(ann, _id, gone.user.username).expect(200);
+    await paid(ann, _id, 1).expect(200);
     expect((await get('/bills')).body).toEqual([]);
   });
 
@@ -375,13 +383,41 @@ describe('bills', () => {
     const people = ['ann', 'bob'];
     const { body } = await send(bill({ room, billPeople: people }));
     expect(body.expiresAt).toBeNull();
-    const done = await paid(bob, body._id, 'bob').expect(200);
+    const done = await paid(bob, body._id, 1).expect(200);
     expect(Date.parse(done.body.expiresAt)).toBeGreaterThan(Date.now());
     expect((await history(room)).messages[1].expiresAt).toBe(
       done.body.expiresAt,
     );
-    const back = await paid(ann, body._id, 'bob', false).expect(200);
+    const back = await paid(ann, body._id, 1, false).expect(200);
     expect(back.body.expiresAt).toBeNull();
+  });
+
+  it('stays when it is older than the disappearing messages', async () => {
+    const { ann, bob } = chat;
+    const room = await openWith(ann, 'bob');
+    const people = ['ann', 'bob'];
+    const { body } = await send(bill({ room, billPeople: people }));
+    await as(ann, 'put', `/rooms/${room}/timer`, { hours: 24 });
+    const done = await paid(bob, body._id, 1).expect(200);
+    expect(done.body.expiresAt).toBeNull();
+  });
+
+  it('tells two deleted accounts apart', async () => {
+    const { ann, bob, cat } = chat;
+    await makeRoom('general', [bob, cat]);
+    const { _id } = (await send(bill())).body;
+    const { socket } = await enter(ann);
+    const changed = next(socket, 'messages:changed');
+    for (const who of [bob, cat]) {
+      await as(who, 'post', '/users/me/delete', { password: PASSWORD });
+    }
+    expect(await changed).toEqual({ room: 'general' });
+    const { body } = await paid(ann, _id, 2).expect(200);
+    expect(body.bill.shares.map((s: any) => s.paid)).toEqual([
+      true,
+      false,
+      true,
+    ]);
   });
 
   it('keeps no name of a deleted account', async () => {

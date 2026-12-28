@@ -33,7 +33,8 @@ export const MAX_VOICE_SECONDS = 300;
 export const MAX_POLL_OPTIONS = 10;
 export const MAX_LIST_ITEMS = 50;
 const MAX_BILL_PEOPLE = 50;
-const MAX_PAGE = 200;
+const MAX_PAGE = 100;
+export const MAX_EVENT_MINUTES = 7 * 24 * 60;
 const LIST_ITEM_LENGTH = 'Each thing on it needs 1 to 120 characters';
 
 export class SendMessageDto extends RoomDto {
@@ -141,7 +142,7 @@ export class SendMessageDto extends RoomDto {
   @CanBeMissing()
   @IsInt()
   @Min(5)
-  @Max(7 * 24 * 60)
+  @Max(MAX_EVENT_MINUTES)
   eventMinutes?: number;
 
   @ApiProperty({

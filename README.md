@@ -96,19 +96,21 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 ### Security
 
 - Passwords are hashed with bcrypt and never leave the server. Well-known and very simple passwords are refused.
-- Password guessing is limited per address and per account.
+- Password guessing is limited per address and per account. The limit per account is much higher, so one person cannot keep another one out. An IPv6 address counts by its network, because one home has billions of them.
 - The recovery code is random (98 bits), stored only as a hash, works once, and ends all sign-ins when used.
-- A code for the second step works once, wrong ones count towards the same limit as wrong passwords, and the recovery code turns the second step off for someone who lost their phone.
+- A code for the second step works once, only a few wrong ones are taken in a quarter of an hour, and the recovery code turns the second step off for someone who lost their phone.
 - A one-time picture has no address: it is never in a list, search or link, and only the other person can open it. If the connection fails, it can be opened again for a minute.
 - The app does not start on a live site without a strong `JWT_SECRET`.
 - Someone who is removed from a room stops getting its events on all devices immediately.
 - Uploads are checked by their real content, not only their name, limited per person and day (less on an account's first day), and served in a way that cannot run as a page. Documents are always saved, never opened by the server's address. They are not checked for viruses.
-- Files are stored and sent in pieces of 256 KB, and only so much is in memory at one moment, per person, per address and in total. Big and small files have separate room, and whoever stops sending or receiving is cut off. The same goes for any other request that announces something and never sends it. A person can have 20 live connections.
+- Files are stored and sent in pieces of 256 KB, and only so much is in memory at one moment, per person, per address and in total. Big and small files have separate room, and whoever stops sending or receiving is cut off. The same goes for any other request that announces something and never sends it, and for answers that nobody reads. A person can have 20 live connections.
+- How much text and how many files someone can add in a day is limited, per person and for all accounts made in the same network, and so is the number of new accounts per network. This is counted in the database, so a restart changes nothing. The network is stored only as a keyed hash.
 - When the database is nearly full, files are refused first, and messages and sign-ups only at the very end.
 - A mute stays when someone leaves and comes back. When an admin is removed, the invitations and the link they know stop working.
 - Only a bad token ends a sign-in. A database that is away for a moment does not sign anybody out.
 - Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
 - Push addresses must belong to a known browser maker, so the server cannot be used to call other addresses. They are removed when the sign-in ends.
+- An account that is being deleted is locked first, so nobody is still connected to it when someone else takes the name.
 - Deleting a message really removes its text, picture or recording. The one exception is a message that was reported: the report keeps the text until it is closed, for at most 90 days. Deleting an account takes the name off all its messages.
 - The address of a private group ends in random letters, so nobody can guess it or find out that a group with this name exists. A public group that is made private later keeps the address it had.
 - Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad". Names such as "admin" and "support" cannot be taken.
@@ -120,7 +122,8 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - Disappearing messages are gone from the database, but nobody can take back a screenshot or a forwarded copy.
 - Links to pictures, documents and recordings work for anyone who has the link. The addresses are random and cannot be guessed.
 - Someone who loses both the password and the recovery code cannot get the account back, because there is no email address to prove who they are.
-- Because of the limit on wrong passwords per account, someone could block sign-in to an account for up to 15 minutes. Devices that are already signed in are not affected.
+- Many computers together could still block sign-in to one account for up to 15 minutes. Devices that are already signed in are not affected, and the recovery code always works.
+- `TRUST_PROXY` has to be right, or all visitors count as one network. See below.
 - Messages are not end-to-end encrypted: whoever runs the server and its database could read them.
 - Reports go to the people who run the group, but not to the person the report is about, unless nobody else runs the group. There is no moderator above all groups, and direct messages can only be blocked, not reported.
 - Calls are for two people. Group calls need a media server (SFU), which costs money to run.

@@ -55,6 +55,7 @@ export class GamesService implements OnModuleInit {
   /** `turn` is how many moves they saw, so nobody plays on a board that has changed. */
   async move(username: string, id: string, place: number, turn: number) {
     const { message, game } = await this.find(username, id);
+    await this.members.needVoice(message.room, username);
     const { kind, moves } = game;
     const [host, guest] = game.players;
     const side = sideOfMove(moves.length);
@@ -104,7 +105,10 @@ export class GamesService implements OnModuleInit {
     return view;
   }
 
-  /** The other one wins. Before anyone played, it only takes the offer back. */
+  /**
+   * The other one wins. Before anyone played, it only takes the offer back. Also for
+   * someone who may not write now: else the other one waits for nothing.
+   */
   async giveUp(username: string, id: string) {
     const { message, game } = await this.find(username, id);
     if (!game.players.includes(username)) {
@@ -154,7 +158,6 @@ export class GamesService implements OnModuleInit {
 
   private async find(username: string, id: string) {
     const message = await this.chat.find(username, id);
-    await this.members.needVoice(message.room, username);
     if (!message.game) {
       throw new BadRequestException('This message is not a game');
     }

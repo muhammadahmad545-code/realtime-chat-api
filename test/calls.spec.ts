@@ -52,6 +52,9 @@ describe('calls', () => {
       ok: true,
     });
     expect(await offer).toEqual({ id: call.id, data });
+    expect(await ask(ann, 'call:connected', { id: call.id })).toEqual({
+      ok: true,
+    });
 
     const over = next(ann, 'call:ended');
     await ask(bob, 'call:end', { id: call.id });
@@ -86,6 +89,18 @@ describe('calls', () => {
     });
     expect((await get('/rooms', chat.bob)).body[0]).toMatchObject({
       unread: 1,
+    });
+
+    // Taken, but the two never reached each other.
+    const third = await ask(ann, 'call:start', { room, video: false });
+    expect(await ask(ann, 'call:connected', { id: third.id })).toMatchObject({
+      ok: false,
+    });
+    await ask(bob, 'call:answer', { id: third.id });
+    await ask(ann, 'call:end', { id: third.id });
+    await wait(100);
+    expect(await last(room, chat.ann)).toMatchObject({
+      call: { result: 'failed', seconds: 0 },
     });
 
     chat.t.app.get(CallsService).ringMs = 100;
@@ -195,7 +210,7 @@ describe('calls', () => {
 
     again.disconnect();
     await wait(500);
-    expect(ends).toEqual([{ id, result: 'answered' }]);
+    expect(ends).toEqual([{ id, result: 'failed' }]);
   });
 
   it('cannot be edited, forwarded or answered with a made-up call', async () => {

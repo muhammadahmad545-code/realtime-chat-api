@@ -36,6 +36,8 @@ interface Call {
   caller: Side;
   callee: Side;
   answeredAt?: number;
+  /** Since when they can hear each other. */
+  talkingSince?: number;
   /** Until nobody has answered. */
   ringing?: NodeJS.Timeout;
 }
@@ -103,7 +105,9 @@ export class CallsService implements OnModuleDestroy {
       );
     }
     if (!socket.connected) throw over();
-    if (this.byPerson.has(other)) {
+    // Whoever does not show when they are online does not show this either.
+    const busy = this.byPerson.has(other);
+    if (busy && !hiding.size) {
       await this.chat.noteCall(me, room, {
         video,
         seconds: 0,
@@ -122,8 +126,15 @@ export class CallsService implements OnModuleDestroy {
     };
     this.calls.set(call.id, call);
     this.byPerson.set(me, call);
-    this.byPerson.set(other, call);
     call.ringing = setTimeout(() => void this.finish(call), this.ringMs);
+    const answer = {
+      id: call.id,
+      servers: this.config.callServers,
+      /** Is any page of theirs open? Null when one of the two does not show such things. */
+      online: hiding.size ? null : this.live.presence.connections(other) > 0,
+    };
+    if (busy) return answer;
+    this.byPerson.set(other, call);
     this.live.toUser(other, 'call:incoming', ringing(call, people));
     this.push.tell([other], {
       title: people.get(me)?.name ?? me,
@@ -132,12 +143,7 @@ export class CallsService implements OnModuleDestroy {
       // What becomes of the call takes its place.
       ...noteOf(room),
     });
-    return {
-      id: call.id,
-      servers: this.config.callServers,
-      /** Is any page of theirs open? Null when one of the two does not show such things. */
-      online: hiding.size ? null : this.live.presence.connections(other) > 0,
-    };
+    return answer;
   }
 
   /** Someone who opens the website while it rings hears it too. */
@@ -174,6 +180,13 @@ export class CallsService implements OnModuleDestroy {
       throw over();
     }
     this.live.toConnection(other.socket, 'call:signal', { id, data });
+  }
+
+  /** The two browsers have reached each other. Either of them may say so first. */
+  talking(socket: ChatSocket, id: string) {
+    const call = this.need(socket.data.username, id);
+    if (!call.answeredAt) throw over();
+    call.talkingSince ??= Date.now();
   }
 
   /** The same page has a new connection, after the network was away. */
@@ -247,24 +260,28 @@ export class CallsService implements OnModuleDestroy {
     clearTimeout(call.caller.away);
     clearTimeout(call.callee.away);
     this.calls.delete(call.id);
-    this.byPerson.delete(call.caller.username);
-    this.byPerson.delete(call.callee.username);
+    for (const { username } of [call.caller, call.callee]) {
+      // They may be in another one: see `busy`.
+      if (this.byPerson.get(username) === call) this.byPerson.delete(username);
+    }
   }
 
   private async finish(call: Call, byCallee = false) {
     if (!this.calls.has(call.id)) return;
     this.forget(call);
-    const { id, room, video, caller, callee, answeredAt } = call;
-    const result: CallResult = answeredAt
+    const { id, room, video, caller, callee, answeredAt, talkingSince } = call;
+    const result: CallResult = talkingSince
       ? 'answered'
-      : byCallee
-        ? 'declined'
-        : 'missed';
+      : answeredAt
+        ? 'failed'
+        : byCallee
+          ? 'declined'
+          : 'missed';
     for (const { username } of [caller, callee]) {
       this.live.toUser(username, 'call:ended', { id, result });
     }
-    const seconds = answeredAt
-      ? Math.round((Date.now() - answeredAt) / 1000)
+    const seconds = talkingSince
+      ? Math.round((Date.now() - talkingSince) / 1000)
       : 0;
     try {
       await this.chat.noteCall(caller.username, room, {

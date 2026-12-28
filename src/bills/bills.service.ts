@@ -29,31 +29,29 @@ export class BillsService {
   ) {}
 
   /** For yourself, or for anyone when they pay it to you or you made a bill nobody has paid. */
-  async pay(username: string, id: string, who: string, paid: boolean) {
+  async pay(username: string, id: string, share: number, paid: boolean) {
     const message = await this.chat.find(username, id);
     const { bill, sender, room, _id } = message;
     if (!bill) throw new BadRequestException('This message is not a bill');
     // Also when nobody can write here any more: money given back is a fact.
     await this.members.need(room, username);
     const payer = payerOf(sender, bill);
+    const who = bill.shares[share]?.username;
+    if (!who) throw new BadRequestException('This part does not exist');
     if (who !== username && (payer || sender) !== username) {
       throw new ForbiddenException('You can only tick your own part');
     }
-    if (who === payer || !bill.shares.some((one) => one.username === who)) {
+    if (who === payer) {
       throw new BadRequestException(
         'This person does not have to pay anything here',
       );
     }
-    const mark = 'bill.shares.$[one].paidAt';
+    const mark = `bill.shares.${share}.paidAt`;
     const changed = await this.messages.findOneAndUpdate(
       { _id, bill: { $exists: true } },
-      paid ? { $set: { [mark]: new Date() } } : { $unset: { [mark]: 1 } },
-      {
-        returnDocument: 'after',
-        arrayFilters: [
-          { 'one.username': who, ...(paid && { 'one.paidAt': NOT_PAID }) },
-        ],
-      },
+      // The first tick counts, when two people do it at once.
+      paid ? { $min: { [mark]: new Date() } } : { $unset: { [mark]: 1 } },
+      { returnDocument: 'after' },
     );
     if (!changed) throw new BadRequestException('This bill was deleted');
     await this.chat.keepWhileOpen(changed);
@@ -88,6 +86,7 @@ export class BillsService {
             ],
           },
         ],
+        'bill.amount': { $exists: true },
         deletedAt: { $exists: false },
       })
       .sort({ _id: -1 })

@@ -8,6 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
   UploadedFile,
   UseGuards,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { loadAuthAttempts } from '../config';
 import { FileUpload } from '../images/upload';
@@ -57,10 +59,11 @@ export class AuthController {
   @FileUpload('avatar')
   register(
     @Body() dto: RegisterDto,
+    @Req() request: Request,
     @UploadedFile() avatar?: Express.Multer.File,
     @Headers('user-agent') userAgent?: string,
   ) {
-    return this.auth.register(dto, avatar?.buffer, userAgent);
+    return this.auth.register(dto, request, avatar?.buffer, userAgent);
   }
 
   @Get('free/:username')

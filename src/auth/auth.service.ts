@@ -13,9 +13,12 @@ import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
+import type { Request } from 'express';
 import { Model } from 'mongoose';
+import { hiddenNetwork } from '../common/address';
 import { RateLimiter } from '../common/rate-limiter';
 import { StorageService } from '../common/storage.service';
+import { UsageService } from '../common/usage.service';
 import { APP_CONFIG, AppConfig } from '../config';
 import { ImagesService } from '../images/images.service';
 import { LiveService } from '../live/live.service';
@@ -44,6 +47,7 @@ import { newSecret, stepOf } from './totp';
 
 const HASH_ROUNDS = 10;
 const LAST_USED_EVERY_MS = 5 * 60_000;
+const QUARTER_MS = 15 * 60_000;
 
 export interface Session {
   id: string;
@@ -61,10 +65,17 @@ export class AuthService implements OnModuleInit {
   /** Compared against when the username does not exist, so both cases take equally long. */
   private readonly unusedHash = bcrypt.hash('nobody has this', HASH_ROUNDS);
   /**
-   * Wrong passwords per account, from any address. The limit per address is in the
-   * controller; this one stops many computers from guessing together.
+   * Wrong tries per account. The limit per address is in the controller and is much
+   * lower than the first of these, so that one person cannot keep another one out.
    */
-  private readonly wrongTries = new RateLimiter(30, 15 * 60_000);
+  private readonly wrong = {
+    /** From any address: stops many computers from guessing a password together. */
+    passwords: new RateLimiter(100, QUARTER_MS),
+    /** Only someone who knows the password gets this far. */
+    codes: new RateLimiter(10, QUARTER_MS),
+    /** By people who are signed in already. */
+    own: new RateLimiter(30, QUARTER_MS),
+  };
 
   constructor(
     @InjectModel(SignIn.name) private readonly signIns: Model<SignIn>,
@@ -72,6 +83,7 @@ export class AuthService implements OnModuleInit {
     private readonly users: UsersService,
     private readonly images: ImagesService,
     private readonly storage: StorageService,
+    private readonly usage: UsageService,
     private readonly live: LiveService,
     private readonly push: PushService,
     private readonly jwt: JwtService,
@@ -81,20 +93,38 @@ export class AuthService implements OnModuleInit {
     await this.signIns.init();
   }
 
-  async register(dto: RegisterDto, avatar?: Buffer, userAgent?: string) {
+  async register(
+    dto: RegisterDto,
+    from: Pick<Request, 'ip'>,
+    avatar?: Buffer,
+    userAgent?: string,
+  ) {
     this.mustBeStrong(dto.password, dto.username);
     if (isReserved(dto.username)) {
       throw new ConflictException('That username is already taken');
     }
     if (avatar) this.images.checkType(avatar);
     await this.storage.needRoomForText();
-
+    const madeFrom = hiddenNetwork(from, this.config.jwtSecret);
+    const today = `accounts network ${madeFrom}`;
+    if (!(await this.usage.spend(today, 1, this.config.authAttempts))) {
+      throw new HttpException(
+        'Too many new accounts from your network today. Please try again tomorrow.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     const recoveryCode = newRecoveryCode();
-    const user = await this.users.create({
-      username: dto.username,
-      password: await bcrypt.hash(dto.password, HASH_ROUNDS),
-      recovery: hashRecoveryCode(recoveryCode),
-    });
+    const user = await this.users
+      .create({
+        username: dto.username,
+        password: await bcrypt.hash(dto.password, HASH_ROUNDS),
+        recovery: hashRecoveryCode(recoveryCode),
+        madeFrom,
+      })
+      .catch(async (error) => {
+        await this.usage.giveBack(today, 1);
+        throw error;
+      });
     if (avatar) user.avatar = await this.changeAvatar(user, avatar);
     return { ...(await this.signIn(user, userAgent)), recoveryCode };
   }
@@ -103,7 +133,9 @@ export class AuthService implements OnModuleInit {
     dto: LoginDto,
     userAgent?: string,
   ): Promise<SignedIn | { needsCode: true }> {
-    const key = this.mayTry(dto.username);
+    const { passwords, codes } = this.wrong;
+    const name = dto.username.toLowerCase();
+    this.mayTry(passwords, name);
     const user = await this.users.findWithSecrets(dto.username);
     const matches = await bcrypt.compare(
       dto.password,
@@ -112,22 +144,23 @@ export class AuthService implements OnModuleInit {
     if (!user || !matches) {
       throw new UnauthorizedException('Wrong username or password');
     }
+    passwords.giveBack(name);
     if (user.twoStep) {
-      if (!dto.code) {
-        this.wrongTries.giveBack(key);
-        return { needsCode: true };
-      }
+      if (!dto.code) return { needsCode: true };
+      this.mayTry(codes, name);
       if (!(await this.takesCode(user.id, user.twoStep, dto.code))) {
         throw new UnauthorizedException(WRONG_CODE);
       }
+      codes.giveBack(name);
     }
-    this.wrongTries.giveBack(key);
     return this.signIn(user, userAgent);
   }
 
-  /** Sets a new password with the recovery code, which is then replaced by a new one. */
+  /**
+   * Sets a new password with the recovery code, which is then replaced by a new one. The
+   * code is too long to be guessed, so wrong ones never keep the owner out.
+   */
   async recover(dto: RecoverDto, userAgent?: string) {
-    const key = this.mayTry(dto.username);
     const user = await this.users.findWithSecrets(dto.username);
     if (
       !user?.recovery ||
@@ -135,7 +168,6 @@ export class AuthService implements OnModuleInit {
     ) {
       throw new UnauthorizedException('Wrong username or recovery code');
     }
-    this.wrongTries.giveBack(key);
     this.mustBeStrong(dto.password, user.username);
     const recoveryCode = newRecoveryCode();
     await this.users.setSecrets(user.id, {
@@ -191,16 +223,17 @@ export class AuthService implements OnModuleInit {
   }
 
   async confirmTwoStep(user: UserDocument, code: string) {
-    const key = this.mayTry(user.username);
+    const { own } = this.wrong;
+    this.mayTry(own, user.id);
     const { twoStepNew } = (await this.users.findWithSecrets(user.username))!;
     if (!twoStepNew) {
-      this.wrongTries.giveBack(key);
+      own.giveBack(user.id);
       throw new BadRequestException('Please start again with your password');
     }
     if (!(await this.takesCode(user.id, twoStepNew, code))) {
       throw new BadRequestException(WRONG_CODE);
     }
-    this.wrongTries.giveBack(key);
+    own.giveBack(user.id);
     await this.users.setSecrets(user.id, {
       twoStep: twoStepNew,
       twoStepNew: null,
@@ -219,7 +252,8 @@ export class AuthService implements OnModuleInit {
 
   /** Throws unless this is the person's current password. */
   async confirm(user: UserDocument, password: string) {
-    const key = this.mayTry(user.username);
+    const { own } = this.wrong;
+    this.mayTry(own, user.id);
     const { password: hash } = (await this.users.findWithSecrets(
       user.username,
     ))!;
@@ -227,7 +261,7 @@ export class AuthService implements OnModuleInit {
       // Not 401: that would mean the sign-in itself has ended.
       throw new ForbiddenException('Your current password is wrong');
     }
-    this.wrongTries.giveBack(key);
+    own.giveBack(user.id);
   }
 
   /**
@@ -245,7 +279,7 @@ export class AuthService implements OnModuleInit {
       this.signIns.findOne({ _id: String(sid), userId: sub }),
       this.users.findById(sub),
     ]);
-    if (!signIn || !user) throw signInAgain();
+    if (!signIn || !user || user.leaving) throw signInAgain();
     if (Date.now() - signIn.lastUsedAt.getTime() > LAST_USED_EVERY_MS) {
       await this.signIns.updateOne(
         { _id: sid },
@@ -310,15 +344,12 @@ export class AuthService implements OnModuleInit {
    * Every try counts before it is looked at, or many at the same moment would all get
    * past the limit. A right one is given back.
    */
-  private mayTry(username: string): string {
-    const key = username.toLowerCase();
-    if (!this.wrongTries.allow(key)) {
-      throw new HttpException(
-        'Too many tries. Please wait a few minutes.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    return key;
+  private mayTry(limit: RateLimiter, key: string) {
+    if (limit.allow(key)) return;
+    throw new HttpException(
+      'Too many tries. Please wait a few minutes.',
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 
   private async signIn(

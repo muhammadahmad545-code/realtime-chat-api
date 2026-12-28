@@ -96,10 +96,10 @@ describe('messages', () => {
         Array.from({ length: 10 }, (_, i) => i),
       );
 
-      const all = (await get('/chat/long?limit=200')).body;
+      const all = (await get('/chat/long?limit=100')).body;
       expect(all.messages).toHaveLength(60);
       expect(all.hasMore).toBe(false);
-      await get('/chat/long?limit=201').expect(400);
+      await get('/chat/long?limit=101').expect(400);
 
       // Around one message, and on to the newest again.
       const target = first.messages[5]._id as string;

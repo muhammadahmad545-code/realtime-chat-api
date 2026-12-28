@@ -258,6 +258,14 @@ export class ChatGateway
     });
   }
 
+  @SubscribeMessage('call:connected')
+  talking(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
+    return this.handle(socket, CallIdDto, body, ({ id }) => {
+      this.calls.talking(socket, id);
+      return {};
+    });
+  }
+
   @SubscribeMessage('call:resume')
   resume(@ConnectedSocket() socket: ChatSocket, @MessageBody() body: unknown) {
     return this.handle(socket, CallIdDto, body, ({ id }) =>

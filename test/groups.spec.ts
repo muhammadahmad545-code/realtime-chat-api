@@ -318,6 +318,23 @@ describe('groups, documents, stickers and usernames', () => {
       await there(404);
     });
 
+    it('are the only thing that can be removed as a sticker', async () => {
+      const { body } = await put(
+        '/users/me/avatar',
+        'image',
+        PNG,
+        'a.png',
+        chat.ann,
+        'put',
+      ).expect(200);
+      const hers = await make();
+      for (const id of [body.avatar as string, hers]) {
+        await as(chat.bob, 'delete', `/stickers/${id}`).expect(204);
+        await chat.t.http().get(`/images/${id}`).expect(200);
+      }
+      expect((await get('/stickers')).body).toEqual([hers]);
+    });
+
     it('are limited, small and real', async () => {
       await put('/stickers', 'image', PDF, 'a.png').expect(400);
       await put(

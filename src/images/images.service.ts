@@ -19,7 +19,8 @@ import { ImagePart, PART_BYTES } from './image-part.schema';
 import { Image } from './image.schema';
 import { documentName } from './document';
 import { detectImageType, detectSoundType } from './image-type';
-import { Slots } from './slots';
+import { Slots } from '../common/slots';
+import { UsageService } from '../common/usage.service';
 
 const MB = 1024 * 1024;
 export const MAX_IMAGE_BYTES = 3 * MB;
@@ -64,6 +65,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
     @InjectModel(ImagePart.name) private readonly parts: Model<ImagePart>,
     @InjectModel(User.name) private readonly users: Model<User>,
     private readonly storage: StorageService,
+    private readonly usage: UsageService,
   ) {}
 
   async onModuleInit() {
@@ -176,7 +178,7 @@ export class ImagesService implements OnModuleInit, OnModuleDestroy {
       }),
     ]);
     const most = isNew ? MAX_BYTES_FIRST_DAY : MAX_BYTES_PER_DAY;
-    if (used + size > most) {
+    if (used + size > most || !(await this.usage.add(owner, 'files', size))) {
       throw new ForbiddenException(
         'You have sent a lot of files today. Please try again tomorrow.',
       );
