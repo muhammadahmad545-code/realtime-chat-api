@@ -81,7 +81,7 @@ export class NotificationsService implements OnModuleInit {
         {
           ...push,
           tag: `${type}:${room}:${messageId?.toString() ?? ''}`,
-          url: messageId ? linkTo(room, messageId.toString()) : '/inbox',
+          url: messageId ? linkTo(room, messageId.toString()) : '/activity',
         },
         // They chose this moment themselves.
         type === 'reminder',
@@ -101,7 +101,7 @@ export class NotificationsService implements OnModuleInit {
         { type: 'invite', room, from },
         {
           title: `${people.get(from)?.name ?? from} invites you to ${group ? titleOf(group) : 'a group'}`,
-          body: 'Open your inbox to answer',
+          body: 'Open Activity to answer',
         },
       );
       return true;
@@ -199,7 +199,7 @@ export class NotificationsService implements OnModuleInit {
     people.forEach((to) => this.live.toUser(to, 'notifications'));
   }
 
-  /** An open inbox must not go on showing what is gone. */
+  /** An open activity page must not go on showing what is gone. */
   private async forget(filter: QueryFilter<Notification>) {
     const people = await this.notifications.distinct('to', filter);
     if (!people.length) return;

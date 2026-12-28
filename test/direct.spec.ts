@@ -41,7 +41,7 @@ describe('direct messages', () => {
     expect(await list(chat.ann)).toMatchObject([
       { name: room, unread: 0, person: { username: 'bob' } },
     ]);
-    // The unread message is enough, there is no second notice in the inbox.
+    // The unread message is enough, there is no second notice in Activity.
     expect((await get('/notifications', chat.bob)).body.items).toEqual([]);
   });
 

@@ -202,7 +202,7 @@ describe('running a room', () => {
     expect(told).toEqual([]);
   });
 
-  it('what is gone also leaves an open inbox', async () => {
+  it('what is gone also leaves an open activity page', async () => {
     const socket = await chat.t.connect(chat.bob.token);
     const message = await say(chat.ann, 'hey @bob');
     let changed = next(socket, 'notifications');
