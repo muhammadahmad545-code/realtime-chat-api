@@ -72,6 +72,16 @@ export const privacyOf = (user: UserDocument) => ({
   showReading: !user.hidesReading,
 });
 
+/** Someone who typed the whole username finds that person first. */
+function exactFirst(
+  exact: UserDocument | null,
+  found: UserDocument[],
+  most: number,
+) {
+  const others = found.filter((user) => user.username !== exact?.username);
+  return [...(exact ? [exact] : []), ...others].slice(0, most);
+}
+
 @Injectable()
 export class UsersService implements OnModuleInit {
   private readonly logger = new Logger(UsersService.name);
@@ -176,15 +186,22 @@ export class UsersService implements OnModuleInit {
     return { people, newPeople, locked };
   }
 
-  forOwner(text: string, locked: boolean) {
-    const matches = containsText(text.replace(/^@/, ''));
-    return this.users
-      .find({
-        ...(text && { $or: [{ username: matches }, { name: matches }] }),
-        ...(locked && { lockedAt: { $exists: true } }),
-      })
-      .sort({ _id: -1 })
-      .limit(50);
+  /** The newest first, but before them whoever has exactly this username. */
+  async forOwner(text: string, locked: boolean, most: number) {
+    const wanted = text.replace(/^@/, '');
+    const which = locked ? { lockedAt: { $exists: true } } : {};
+    const matches = containsText(wanted);
+    const [exact, found] = await Promise.all([
+      this.users.findOne({ username: wanted, ...which }).collation(IGNORE_CASE),
+      this.users
+        .find({
+          ...(wanted && { $or: [{ username: matches }, { name: matches }] }),
+          ...which,
+        })
+        .sort({ _id: -1 })
+        .limit(most),
+    ]);
+    return exactFirst(exact, found, most);
   }
 
   /** From here on nobody can sign in to it, until this is taken back. */
@@ -225,11 +242,7 @@ export class UsersService implements OnModuleInit {
         .sort({ username: 1 })
         .limit(10),
     ]);
-    // Someone who typed the whole username finds that person first.
-    const others = found.filter((user) => user.username !== exact?.username);
-    return [...(exact ? [exact] : []), ...others]
-      .slice(0, 10)
-      .map(toPublicUser);
+    return exactFirst(exact, found, 10).map(toPublicUser);
   }
 
   /** Current details of many people at once. People who left the app are missing. */

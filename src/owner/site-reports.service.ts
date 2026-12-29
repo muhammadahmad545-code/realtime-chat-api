@@ -5,7 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, QueryFilter, Types } from 'mongoose';
 import { isDuplicateKey } from '../common/mongo';
 import { RateLimiter } from '../common/rate-limiter';
 import { LiveService } from '../live/live.service';
@@ -16,6 +16,8 @@ import { toPublicUser, UsersService } from '../users/users.service';
 import { SiteReport } from './site-report.schema';
 
 const SHOWN = 100;
+/** One person cannot bury what others report. */
+const OPEN_FROM_ONE = 20;
 
 /** What people tell the owner of the website about others and about groups. */
 @Injectable()
@@ -39,6 +41,12 @@ export class SiteReportsService implements OnModuleInit {
     const user = await this.users.byUsername(username);
     if (user.username === from) {
       throw new BadRequestException('You cannot report yourself');
+    }
+    // They would read it themselves, with the name of whoever wrote it.
+    if (this.users.isSiteOwner(user.username)) {
+      throw new BadRequestException(
+        'This person reads the reports themselves, so you cannot report them. You can block them',
+      );
     }
     const { name } = toPublicUser(user);
     await this.add(
@@ -68,6 +76,14 @@ export class SiteReportsService implements OnModuleInit {
       report.from,
       'You are reporting a lot. Wait a few minutes.',
     );
+    if (
+      (await this.reports.countDocuments({ from: report.from })) >=
+      OPEN_FROM_ONE
+    ) {
+      throw new BadRequestException(
+        `${OPEN_FROM_ONE} of your reports are still waiting. You can report more when they were looked at`,
+      );
+    }
     try {
       await this.reports.create(report);
     } catch (error) {
@@ -75,7 +91,7 @@ export class SiteReportsService implements OnModuleInit {
       if (isDuplicateKey(error)) return;
       throw error;
     }
-    this.live.toUser(owner, 'site');
+    this.live.toUser(owner, 'site', { reported: title });
     this.push.tell([owner], {
       title: `Report about ${title}`,
       body: report.reason || 'Open the owner tools to look at it',
@@ -114,9 +130,12 @@ export class SiteReportsService implements OnModuleInit {
           (group
             ? titleOf(group)
             : kind === 'person' && people.get(about)?.name) || about,
+        description: group?.description ?? '',
         members: group?.memberCount ?? null,
         isPublic: group?.visibility === 'public',
-        from: people.get(from)?.name ?? from,
+        // Names are not unique, so the username goes with it.
+        from,
+        fromName: people.get(from)?.name ?? from,
         reason,
         createdAt: createdAt.toISOString(),
       };
@@ -130,13 +149,18 @@ export class SiteReportsService implements OnModuleInit {
 
   /** It is dealt with, or gone. */
   async closeAbout(kind: SiteReport['kind'], about: string) {
-    const { deletedCount } = await this.reports.deleteMany({ kind, about });
-    if (deletedCount) await this.tellOwner();
+    await this.forget({ kind, about });
   }
 
   async forgetPerson(username: string) {
-    await this.closeAbout('person', username);
-    await this.reports.deleteMany({ from: username });
+    await this.forget({
+      $or: [{ kind: 'person', about: username }, { from: username }],
+    });
+  }
+
+  private async forget(which: QueryFilter<SiteReport>) {
+    const { deletedCount } = await this.reports.deleteMany(which);
+    if (deletedCount) await this.tellOwner();
   }
 
   /** Their other pages show the change too. */

@@ -1,3 +1,6 @@
+import { getModelToken } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { SiteReport } from '../src/owner/site-report.schema';
 import { APP_CONFIG, AppConfig } from '../src/config';
 import { ask, collect, next, PASSWORD, startApp, useChat } from './helpers';
 
@@ -74,6 +77,8 @@ describe('the owner of the website', () => {
   it('refuses reports that make no sense, and too many', async () => {
     await report('/users/bob').expect(400);
     await report('/users/nobody').expect(404);
+    // The owner would read it, with the name of whoever wrote it.
+    await report('/users/ann').expect(400);
     await report('/rooms/nothing').expect(404);
     const dm = await as(chat.ann, 'post', '/direct', { username: 'cat' });
     await report(`/rooms/${dm.body.name}`).expect(404);
@@ -100,6 +105,43 @@ describe('the owner of the website', () => {
       takesReports: false,
     });
     await report('/users/ann', '', chat.cat).expect(400);
+  });
+
+  it('sees who reported, whatever they call themselves', async () => {
+    await as(chat.bob, 'patch', '/users/me', { name: 'Ann' }).expect(200);
+    await report('/users/cat').expect(204);
+    expect((await reports())[0]).toMatchObject({
+      from: 'bob',
+      fromName: 'Ann',
+    });
+    // Made-up reports go away with whoever wrote them.
+    await as(chat.ann, 'put', '/owner/locked/bob').expect(204);
+    expect(await reports()).toEqual([]);
+  });
+
+  it('takes only so many open reports from one person', async () => {
+    const model = chat.t.app.get<Model<SiteReport>>(
+      getModelToken(SiteReport.name),
+    );
+    await model.insertMany(
+      Array.from({ length: 20 }, (_, n) => ({
+        kind: 'person',
+        about: `someone${n}`,
+        from: 'bob',
+      })),
+    );
+    await report('/users/cat').expect(400);
+    await report('/users/cat', 'Spam', await chat.t.register('dan')).expect(
+      204,
+    );
+  });
+
+  it('finds the exact username first, and counts groups like dm-friends', async () => {
+    await chat.t.register('catherine');
+    await makeRoom('dm-friends');
+    const found = (await get('/owner/people?q=cat')).body;
+    expect(found.map((one: any) => one.username)).toEqual(['cat', 'catherine']);
+    expect((await get('/owner')).body.groups).toBe(2);
   });
 
   it('can lock an account and open it again', async () => {

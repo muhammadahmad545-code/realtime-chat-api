@@ -15,6 +15,9 @@ import { UserDocument } from '../users/user.schema';
 import { toPublicUser, UsersService } from '../users/users.service';
 import { SiteReportsService } from './site-reports.service';
 
+/** The website says so when there may be more. */
+const PEOPLE_SHOWN = 50;
+
 /** What only the owner of the website can do. Nobody can read private chats here. */
 @Injectable()
 export class OwnerService {
@@ -39,7 +42,7 @@ export class OwnerService {
   }
 
   async people(text: string, locked: boolean) {
-    const found = await this.users.forOwner(text, locked);
+    const found = await this.users.forOwner(text, locked, PEOPLE_SHOWN);
     return found.map((user) => ({
       ...toPublicUser(user),
       since: user.createdAt.toISOString(),
@@ -50,7 +53,8 @@ export class OwnerService {
   async lock(me: UserDocument, username: string) {
     const user = await this.someoneElse(me, username);
     await this.account.lock(user);
-    await this.reports.closeAbout('person', user.username);
+    // What they reported themselves may be made up.
+    await this.reports.forgetPerson(user.username);
     await this.reports.tellOwner();
   }
 

@@ -27,7 +27,7 @@ export const DIRECT_PREFIX = 'dm.';
 export const DIRECT_NAME = /^dm\./;
 export const isDirect = (room: string) => room.startsWith(DIRECT_PREFIX);
 /** Finds only what is not a conversation between two people. */
-export const GROUPS = { name: { $not: new RegExp(`^${DIRECT_PREFIX}`) } };
+export const GROUPS = { name: { $not: DIRECT_NAME } };
 
 @Schema({ collection: 'rooms', versionKey: false })
 export class Room {
