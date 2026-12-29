@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
       - run: npm ci
       - run: npm run typecheck
@@ -26,3 +26,6 @@ jobs:
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
       - run: npm test
+        env:
+          # The same as the free plan of MongoDB Atlas.
+          MONGOMS_VERSION: 8.0.4

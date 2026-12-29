@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { Server, ServerOptions } from 'socket.io';
 import { fewAtOnce } from './common/few-at-once';
+import { countProxies } from './common/proxies';
 import { APP_CONFIG, AppConfig } from './config';
 import { noEndlessRequests } from './slow-requests';
 
@@ -34,6 +35,7 @@ export function setupApp(app: NestExpressApplication): AppConfig {
   const config = app.get<AppConfig>(APP_CONFIG);
 
   app.set('trust proxy', config.trustProxy);
+  app.use(countProxies(config.trustProxy));
   app.use(noEndlessRequests);
   app.use(fewAtOnce());
   app.use(helmet());

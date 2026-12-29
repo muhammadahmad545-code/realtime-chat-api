@@ -200,16 +200,24 @@ All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_
 
 ### Going online
 
-| Set           | To                                                                                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`    | `production`                                                                                                                                                        |
-| `MONGODB_URI` | The address of your database, with a user who can only use this one database                                                                                        |
-| `JWT_SECRET`  | A new random secret (the command is in `.env.example`). Changing it signs everybody out                                                                             |
-| `CLIENT_URL`  | The exact address of the website, starting with `https://`                                                                                                          |
-| `TRUST_PROXY` | The number of proxies in front of the app, `1` on most hosts. With `0` behind a proxy, all visitors share one sign-in limit; too high, and people can get around it |
-| `STORAGE_MB`  | The size of your database plan                                                                                                                                      |
+| Set           | To                                                                                                                                                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`    | `production`                                                                                                                                                                                                               |
+| `MONGODB_URI` | The address of your database, with a user who can only use this one database                                                                                                                                               |
+| `JWT_SECRET`  | A new random secret (the command is in `.env.example`). Changing it signs everybody out                                                                                                                                    |
+| `CLIENT_URL`  | The exact address of the website, starting with `https://`                                                                                                                                                                 |
+| `TRUST_PROXY` | The number of proxies in front of the app, `1` on most hosts. With `0` behind a proxy, all visitors share one sign-in limit; too high, and people can get around it. The log says how many there are after the first visit |
+| `STORAGE_MB`  | The size of your database plan                                                                                                                                                                                             |
 
-Build with `npm ci && npm run build`, start with `npm start`, and let the host check `/health`. Run one copy of the server.
+| For           | Use                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| Build command | `npm ci --include=dev && npm run build`. Without `--include=dev`, `production` leaves out what builds it |
+| Start command | `npm start`                                                                                              |
+| Health check  | `/health`                                                                                                |
+
+Set `MONGOMS_DISABLE_POSTINSTALL` to `1` as well, so the host does not download the database that only the tests need. The Node version is in `.node-version`. Run one copy of the server.
+
+A free host may put the server to sleep when nobody is there. The website then says that the server is starting, and messages for later are sent when it is awake.
 
 ## Tests
 
