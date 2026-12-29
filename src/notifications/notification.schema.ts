@@ -3,6 +3,7 @@ import { HydratedDocument, Types } from 'mongoose';
 
 export type NotificationType =
   | 'mention'
+  | 'bill'
   | 'reply'
   | 'invite'
   | 'report'

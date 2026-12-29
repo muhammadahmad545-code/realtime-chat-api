@@ -1,3 +1,6 @@
+import { getModelToken } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { Room } from '../src/rooms/rooms.schemas';
 import { Account, ask, collect, next, PASSWORD, useChat } from './helpers';
 
 describe('direct messages', () => {
@@ -206,18 +209,12 @@ describe('direct messages', () => {
     await get(`/rooms/${empty}`, chat.cat).expect(404);
     await send({ room, content: 'hello?' }, chat.bob).expect(403);
 
-    // A new person with the old name starts from nothing.
-    const newAnn = await chat.t.register('ann');
-    await get(`/chat/${room}`, newAnn).expect(404);
-    expect(await open(newAnn, 'bob')).not.toBe(room);
-
     // Without anybody left it is deleted.
     await as(chat.bob, 'post', '/users/me/delete', {
       password: PASSWORD,
     }).expect(204);
-    const newBob = await chat.t.register('bob');
-    expect(await list(newBob)).toEqual([]);
-    await get(`/chat/${room}`, newBob).expect(404);
+    const chats = chat.t.app.get<Model<Room>>(getModelToken(Room.name));
+    expect(await chats.exists({ name: room })).toBeNull();
   });
 });
 

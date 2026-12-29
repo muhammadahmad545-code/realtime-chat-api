@@ -102,7 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: wholeNumber(env, 'PORT', 3000, 0),
     mongoUri: env.MONGODB_URI || 'mongodb://localhost:27017/realtime-chat',
     jwtSecret,
-    sessionSeconds: wholeNumber(env, 'SESSION_HOURS', 168, 1) * 3600,
+    sessionSeconds: wholeNumber(env, 'SESSION_HOURS', 2160, 1) * 3600,
     clientOrigins: listOf(env.CLIENT_URL || 'http://localhost:3001').map(
       (origin) => origin.replace(/\/$/, ''),
     ),

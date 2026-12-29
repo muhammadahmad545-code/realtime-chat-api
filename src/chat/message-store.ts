@@ -11,6 +11,20 @@ import { MessageViews } from './message-views';
 export const messageGone = () =>
   new NotFoundException('This message does not exist any more');
 
+/** Longer pages of a chat are cut here, so that one answer never fills the memory. */
+export const MAX_PAGE_LENGTH = 300_000;
+/** The same for what is collected from all chats. Hundreds of normal messages fit in. */
+const MAX_LIST_LENGTH = 1_500_000;
+
+/** Those from the beginning that are not too long together, and always the first. */
+export function fitting(found: MessageDocument[], most: number) {
+  let length = 0;
+  const end = found.findIndex(
+    (message, i) => (length += JSON.stringify(message).length) > most && i > 0,
+  );
+  return end < 0 ? found : found.slice(0, end);
+}
+
 /** Finds one message, changes it, and shows the change to everyone who has it. */
 @Injectable()
 export class MessageStore implements OnModuleInit {
@@ -104,7 +118,8 @@ export class MessageStore implements OnModuleInit {
   }
 
   /** For a list with messages of several chats: each with the chat that it is from. */
-  async withChats(found: MessageDocument[], username: string) {
+  async withChats(all: MessageDocument[], username: string) {
+    const found = fitting(all, MAX_LIST_LENGTH);
     const [messages, chat] = await Promise.all([
       this.views.present(found),
       this.direct.chatsCalled(
@@ -117,10 +132,12 @@ export class MessageStore implements OnModuleInit {
 
   /** The same by the id of the message, without those that were deleted. */
   async byId(ids: Types.ObjectId[], username: string) {
-    const found = await this.messages.find({
-      _id: { $in: ids },
-      ...NOT_DELETED,
-    });
+    const found = await this.messages
+      .find({
+        _id: { $in: ids },
+        ...NOT_DELETED,
+      })
+      .sort({ _id: -1 });
     const all = await this.withChats(found, username);
     return new Map(all.map((one) => [one.message._id, one]));
   }

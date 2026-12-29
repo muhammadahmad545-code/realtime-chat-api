@@ -1,5 +1,6 @@
 import { createHmac } from 'crypto';
 import type { Request } from 'express';
+import type { IncomingMessage } from 'http';
 import { isIPv6 } from 'net';
 
 /**
@@ -23,9 +24,23 @@ export function networkOf({ ip = '' }: Pick<Request, 'ip'>): string {
     .join(':');
 }
 
-/** The same without the address itself, for keeping: nobody can turn it back. */
+/** The same address that Express finds, for a request that does not go through it. */
+export function addressOf(request: IncomingMessage, trustProxy: number) {
+  const passed = String(request.headers['x-forwarded-for'] ?? '');
+  const hops = [
+    request.socket.remoteAddress ?? '',
+    ...passed
+      .split(',')
+      .map((address) => address.trim())
+      .filter(Boolean)
+      .reverse(),
+  ];
+  return hops[Math.min(trustProxy, hops.length - 1)];
+}
+
+/** Something to compare later without keeping it: nobody can turn it back. */
+export const hidden = (text: string, secret: string) =>
+  createHmac('sha256', secret).update(text).digest('base64url').slice(0, 22);
+
 export const hiddenNetwork = (request: Pick<Request, 'ip'>, secret: string) =>
-  createHmac('sha256', secret)
-    .update(`network ${networkOf(request)}`)
-    .digest('base64url')
-    .slice(0, 22);
+  hidden(`network ${networkOf(request)}`, secret);

@@ -152,6 +152,15 @@ describe('accounts', () => {
   });
 
   describe('recovery code', () => {
+    it('works once, also when it is sent several times at the same moment', async () => {
+      const { code } = await t.register('fast');
+      const body = { username: 'fast', code, password: 'a new secret 7' };
+      const all = await Promise.all([1, 2, 3, 4].map(() => recover(body)));
+      expect(all.map(({ status }) => status).sort()).toEqual([
+        200, 401, 401, 401,
+      ]);
+    });
+
     it('sets a new password once and ends every sign-in', async () => {
       const lee = await t.register('lee');
       const body = { username: 'LEE', password: 'battery staple' };

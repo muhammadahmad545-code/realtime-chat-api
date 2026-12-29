@@ -247,6 +247,7 @@ describe('bills', () => {
     expect(shares.map((s: any) => s.paid)).toEqual([true, false, false]);
     const news = await get('/notifications', bob);
     expect(JSON.stringify(news.body)).toContain('Bill: Dinner');
+    expect(news.body.items[0].type).toBe('bill');
   });
 
   it('is marked by the person or by the payer, and by nobody else', async () => {
@@ -280,6 +281,7 @@ describe('bills', () => {
     ]);
     const news = await get('/notifications', bob);
     expect(JSON.stringify(news.body)).toContain('Bill: Dinner');
+    expect(news.body.items[0].type).toBe('bill');
     const open = async (who: Account) => (await get('/bills', who)).body.length;
     expect([await open(ann), await open(bob), await open(cat)]).toEqual([
       1, 1, 1,

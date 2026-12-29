@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   OnModuleInit,
@@ -7,7 +8,10 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { randomInt } from 'crypto';
 import { Model } from 'mongoose';
+import { hidden } from '../common/address';
 import { containsText, isDuplicateKey } from '../common/mongo';
+import { APP_CONFIG, type AppConfig } from '../config';
+import { GoneName } from './gone-name.schema';
 import { IGNORE_CASE, User, UserDocument } from './user.schema';
 import { PrivacyDto, ProfileDto } from './users.dto';
 
@@ -69,7 +73,11 @@ export const privacyOf = (user: UserDocument) => ({
 
 @Injectable()
 export class UsersService implements OnModuleInit {
-  constructor(@InjectModel(User.name) private readonly users: Model<User>) {}
+  constructor(
+    @InjectModel(User.name) private readonly users: Model<User>,
+    @InjectModel(GoneName.name) private readonly gone: Model<GoneName>,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   async onModuleInit() {
     await this.users.init();
@@ -80,6 +88,9 @@ export class UsersService implements OnModuleInit {
   async create(
     user: Pick<User, 'username' | 'password' | 'recovery' | 'madeFrom'>,
   ): Promise<UserDocument> {
+    if (await this.wasUsed(user.username)) {
+      throw new ConflictException('That username is already taken');
+    }
     try {
       return await this.users.create(user);
     } catch (error) {
@@ -100,7 +111,8 @@ export class UsersService implements OnModuleInit {
     };
     // No "admin_7" either.
     if (isReserved(username)) return { free: false, ideas: [] };
-    if (!(await taken([username])).has(username.toLowerCase())) {
+    const used = await this.wasUsed(username);
+    if (!used && !(await taken([username])).has(username.toLowerCase())) {
       return { free: true, ideas: [] };
     }
     const start = username.slice(0, 15).replace(/[._-]+$/, '');
@@ -108,13 +120,21 @@ export class UsersService implements OnModuleInit {
       (size) =>
         `${start}${size === 10 ? '_' : ''}${randomInt(size, size * 10)}`,
     );
-    const used = await taken(ideas);
+    const others = await taken(ideas);
     return {
       free: false,
       ideas: [...new Set(ideas)]
-        .filter((idea) => !used.has(idea.toLowerCase()))
+        .filter((idea) => !others.has(idea.toLowerCase()))
         .slice(0, 3),
     };
+  }
+
+  private goneId = (username: string) =>
+    hidden(`username ${username.toLowerCase()}`, this.config.jwtSecret);
+
+  /** By someone who deleted their account. */
+  private async wasUsed(username: string): Promise<boolean> {
+    return !!(await this.gone.exists({ _id: this.goneId(username) }));
   }
 
   findById(id: string) {
@@ -176,7 +196,7 @@ export class UsersService implements OnModuleInit {
     return user!;
   }
 
-  /** Null takes one away. */
+  /** Null takes one away. False when the recovery code is not this one any more. */
   async setSecrets(
     id: string,
     secrets: {
@@ -186,11 +206,12 @@ export class UsersService implements OnModuleInit {
       twoStepNew?: string | null;
       twoStepUsed?: number | null;
     },
-  ) {
+    recovery?: string,
+  ): Promise<boolean> {
     const all = Object.entries(secrets);
     const gone = all.filter(([, value]) => value === null);
-    await this.users.updateOne(
-      { _id: id },
+    const { matchedCount } = await this.users.updateOne(
+      { _id: id, ...(recovery && { recovery }) },
       {
         $set: Object.fromEntries(all.filter(([, value]) => value !== null)),
         ...(gone.length && {
@@ -198,6 +219,7 @@ export class UsersService implements OnModuleInit {
         }),
       },
     );
+    return matchedCount === 1;
   }
 
   /** False when this code, or a newer one, was used before. */
@@ -280,7 +302,10 @@ export class UsersService implements OnModuleInit {
     );
   }
 
-  async remove(id: string) {
+  /** Their name stays taken for good. */
+  async remove({ id, username }: UserDocument) {
+    const _id = this.goneId(username);
+    await this.gone.updateOne({ _id }, { _id }, { upsert: true });
     await this.users.deleteOne({ _id: id });
   }
 }

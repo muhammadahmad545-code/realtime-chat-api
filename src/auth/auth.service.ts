@@ -159,21 +159,27 @@ export class AuthService implements OnModuleInit {
    */
   async recover(dto: RecoverDto, userAgent?: string) {
     const user = await this.users.findWithSecrets(dto.username);
+    const wrong = () =>
+      new UnauthorizedException('Wrong username or recovery code');
     if (
       !user?.recovery ||
       !sameHash(user.recovery, hashRecoveryCode(dto.code))
     ) {
-      throw new UnauthorizedException('Wrong username or recovery code');
+      throw wrong();
     }
     this.mustBeStrong(dto.password, user.username);
     const recoveryCode = newRecoveryCode();
-    await this.users.setSecrets(user.id, {
+    const secrets = {
       password: await bcrypt.hash(dto.password, HASH_ROUNDS),
       recovery: hashRecoveryCode(recoveryCode),
       // The phone with the authenticator may be what they lost.
       twoStep: null,
       twoStepNew: null,
-    });
+    };
+    // A code works once, also when it is sent several times at the same moment.
+    if (!(await this.users.setSecrets(user.id, secrets, user.recovery))) {
+      throw wrong();
+    }
     await this.endSessions(user.id);
     return { ...(await this.signIn(user, userAgent)), recoveryCode };
   }

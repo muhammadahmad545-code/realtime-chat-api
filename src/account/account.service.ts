@@ -41,8 +41,7 @@ export class AccountService {
   /** For good, with everything that is only theirs. */
   async remove(user: UserDocument) {
     const { username } = user;
-    // First: someone who signs in or connects in the meantime would still be there when
-    // another person takes the name.
+    // First: nobody may sign in or connect in the meantime and still be there afterwards.
     await this.users.setLeaving(user.id, true);
     try {
       await this.forget(user);
@@ -70,8 +69,8 @@ export class AccountService {
     }
     await this.notifications.forgetPerson(username);
     await this.auth.removeAvatar(user);
-    // Last: until now nobody else could take the name and with it the messages.
-    await this.users.remove(user.id);
+    // Last: when something fails before, they can sign in and try again.
+    await this.users.remove(user);
   }
 
   /** Everyone who shares a room with them sees the change straight away. */

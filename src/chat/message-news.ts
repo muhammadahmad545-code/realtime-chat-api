@@ -97,7 +97,7 @@ export class MessageNews {
     };
     await this.notifications.add(names.filter(isCalled), {
       ...details,
-      type: 'mention',
+      type: message.bill ? 'bill' : 'mention',
     });
     await this.notifications.add(
       names.filter((name) => !isCalled(name)),

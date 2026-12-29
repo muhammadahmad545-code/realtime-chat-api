@@ -249,8 +249,8 @@ describe('running a room', () => {
       expect(room.memberCount).toBe(2);
       await get('/rooms/alone', chat.bob).expect(404);
 
-      // Someone who takes the name later gets none of the old messages.
-      const newAnn = await chat.t.register('ann');
+      // A new person gets none of the old messages.
+      const newAnn = await chat.t.register('annie');
       const { messages } = (await get('/chat/general', chat.bob)).body;
       expect(messages[0]).toMatchObject({
         sender: '[deleted]',

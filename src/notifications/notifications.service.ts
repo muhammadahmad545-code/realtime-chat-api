@@ -138,7 +138,7 @@ export class NotificationsService implements OnModuleInit {
         to,
         room,
         read: false,
-        type: { $in: ['mention', 'reply'] },
+        type: { $in: ['mention', 'bill', 'reply'] },
         messageId: { $lte: messageId },
       },
       { $set: { read: true } },
@@ -188,7 +188,7 @@ export class NotificationsService implements OnModuleInit {
     }
     const filter = {
       messageId,
-      type: { $in: ['mention', 'reply', 'reminder'] as const },
+      type: { $in: ['mention', 'bill', 'reply', 'reminder'] as const },
     };
     const people = await this.notifications.distinct('to', filter);
     if (!people.length) return;

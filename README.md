@@ -23,7 +23,7 @@ It listens on http://localhost:3000, with API docs you can try out at http://loc
 
 In the code, the addresses and the database a group is called a room.
 
-- **Accounts**: every username exists once, and can be checked before signing up. Sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
+- **Accounts**: every username exists once, and can be checked before signing up. The name of a deleted account is not given to anybody else. Sign up with an optional picture, sign in, see and end your sign-ins on other devices, change the password, delete the account. No email address is needed: a recovery code, shown once, can set a new password.
 - **Profiles**: picture, display name, status and a short description.
 - **Groups**: public groups anyone can find and join, or private groups with an invitation link or personal invitation. Each has a name, an owner, admins, a description, a picture or an emoji and a limit on the number of people. Several groups may have the same name: the server gives each its own address.
 - **Delete a chat for yourself**: it leaves your list and you never see its old messages again, in no list, search or link. The others keep them, and you stay in a group. What both people have deleted from a direct conversation is erased from the database, with its files.
@@ -103,17 +103,17 @@ The rules are in one place, [members.service.ts](src/rooms/members.service.ts), 
 - The app does not start on a live site without a strong `JWT_SECRET`.
 - Someone who is removed from a room stops getting its events on all devices immediately.
 - Uploads are checked by their real content, not only their name, limited per person and day (less on an account's first day), and served in a way that cannot run as a page. Documents are always saved, never opened by the server's address. They are not checked for viruses.
-- Files are stored and sent in pieces of 256 KB, and only so much is in memory at one moment, per person, per address and in total. Big and small files have separate room, and whoever stops sending or receiving is cut off. The same goes for any other request that announces something and never sends it, and for answers that nobody reads. A person can have 20 live connections.
+- Files are stored and sent in pieces of 256 KB, and only so much is in memory at one moment, per person, per address and in total. Big and small files have separate room, and whoever stops sending or receiving is cut off. The same goes for any other request that announces something and never sends it, and for answers that nobody reads. A person can have 20 live connections, and a network can open 600 per minute, which also counts before anybody signs in.
 - How much text and how many files someone can add in a day is limited, per person and for all accounts made in the same network, and so is the number of new accounts per network. This is counted in the database, so a restart changes nothing. The network is stored only as a keyed hash.
 - When the database is nearly full, files are refused first, and messages and sign-ups only at the very end.
 - A mute stays when someone leaves and comes back. When an admin is removed, the invitations and the link they know stop working.
 - Only a bad token ends a sign-in. A database that is away for a moment does not sign anybody out.
 - Everything sent by a client is validated, on REST and on the socket. The sender is always taken from the token.
 - Push addresses must belong to a known browser maker, so the server cannot be used to call other addresses. They are removed when the sign-in ends.
-- An account that is being deleted is locked first, so nobody is still connected to it when someone else takes the name.
+- An account that is being deleted is locked first, so nobody is still connected to it. Its name is never given to somebody else, who could pose as that person. Only a keyed hash of the name is kept for this.
 - Deleting a message really removes its text, picture or recording. The one exception is a message that was reported: the report keeps the text until it is closed, for at most 90 days. Deleting an account takes the name off all its messages.
 - The address of a private group ends in random letters, so nobody can guess it or find out that a group with this name exists. A public group that is made private later keeps the address it had.
-- Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad". Names such as "admin" and "support" cannot be taken.
+- Usernames ignore capital letters, so nobody can pose as "Ahmad" next to "ahmad". Names such as "admin" and "support" cannot be taken, and invisible characters are removed from shown names.
 
 ### Limits to know about
 

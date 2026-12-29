@@ -1,7 +1,9 @@
 import { weakness } from '../src/auth/passwords';
 import { deviceName } from '../src/auth/session.schema';
 import { namesIn } from '../src/chat/message-content';
+import { addressOf } from '../src/common/address';
 import { RateLimiter } from '../src/common/rate-limiter';
+import { oneLine } from '../src/common/text';
 import { loadConfig } from '../src/config';
 import { detectImageType } from '../src/images/image-type';
 import { Presence } from '../src/live/presence';
@@ -143,4 +145,37 @@ describe('device names', () => {
     ).toBe('Chrome on Windows');
     expect(deviceName('curl/8')).toBe('Unknown device');
   });
+});
+
+describe('a name on one line', () => {
+  it.each([
+    ['ann\u200b', 'ann'],
+    ['a\u200dnn\ufe0e', 'ann'],
+    ['\u2060ann\u00ad \u200c', 'ann'],
+    ['ann\u202egpj.exe', 'ann gpj.exe'],
+  ])('%j has nothing hidden in it', (typed, shown) => {
+    expect(oneLine(typed)).toBe(shown);
+  });
+
+  it.each(['👨‍👩‍👧 family', '❤️ ann', 'می‌خواهم', 'क्‍ष', 'Zoë 🏳️‍🌈'])(
+    '%s stays as it is',
+    (name) => {
+      expect(oneLine(name)).toBe(name);
+    },
+  );
+});
+
+it('finds the address behind the trusted proxies', () => {
+  const from = (trusted: number, passed?: string) =>
+    addressOf(
+      {
+        headers: { 'x-forwarded-for': passed },
+        socket: { remoteAddress: '10.0.0.1' },
+      } as never,
+      trusted,
+    );
+  expect(from(0, '6.6.6.6')).toBe('10.0.0.1');
+  expect(from(1, '6.6.6.6, 203.0.113.7')).toBe('203.0.113.7');
+  expect(from(2, '203.0.113.7, 10.0.0.2')).toBe('203.0.113.7');
+  expect(from(1)).toBe('10.0.0.1');
 });

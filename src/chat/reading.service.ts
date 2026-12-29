@@ -9,12 +9,10 @@ import { Member, readableBy } from '../rooms/rooms.schemas';
 import { UsersService } from '../users/users.service';
 import { Message, NOT_DELETED } from './chat.schemas';
 import { HistoryDto, Shared } from './dto/chat.dto';
-import { MessageStore } from './message-store';
+import { fitting, MAX_PAGE_LENGTH, MessageStore } from './message-store';
 import { MessageViews } from './message-views';
 
 const PAGE_SIZE = 50;
-/** Longer pages are cut here, so that one answer never fills the memory. */
-const MAX_PAGE_LENGTH = 300_000;
 const SEARCH_LIMIT = 40;
 const SEARCH_MS = 2000;
 const SHARED_PAGE = 30;
@@ -98,12 +96,7 @@ export class ReadingService {
       })
       .sort({ _id: older ? -1 : 1 })
       .limit(size + 1);
-    let length = 0;
-    const fits = found.findIndex(
-      (message, i) =>
-        i > 0 && (length += JSON.stringify(message).length) > MAX_PAGE_LENGTH,
-    );
-    const page = found.slice(0, fits < 0 ? size : Math.min(fits, size));
+    const page = fitting(found, MAX_PAGE_LENGTH).slice(0, size);
     const more = found.length > page.length;
     return { found: older ? page.reverse() : page, more };
   }

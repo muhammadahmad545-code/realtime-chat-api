@@ -215,8 +215,6 @@ describe('lists, places, contacts and status', () => {
     await as(chat.cat, 'post', '/users/me/delete', {
       password: 'correct horse',
     }).expect(204);
-    // Someone else who takes the name later is not the one who was meant.
-    await chat.t.register('cat');
     expect(await shown()).toMatchObject({ name: 'Deleted account' });
   });
 

@@ -35,12 +35,25 @@ describe('safe', () => {
     }).expect(204);
     expect(during).toEqual([401]);
     expect(old.connected).toBe(false);
-    // The next person with this name begins with nothing.
-    const again = await chat.t.register('bob');
-    expect((await get('/auth/sessions', again)).body).toHaveLength(1);
-    expect((await get('/auth/me', { ...again, token })).body.username).toBe(
+    expect((await get('/auth/me', { ...chat.bob, token })).body.username).toBe(
       'dan',
     );
+  });
+
+  it('nobody gets the name of a deleted account', async () => {
+    await as(chat.bob, 'post', '/users/me/delete', {
+      password: PASSWORD,
+    }).expect(204);
+    const register = (username: string) =>
+      chat.t
+        .http()
+        .post('/auth/register')
+        .send({ username, password: PASSWORD });
+    await register('Bob').expect(409);
+    const free = await chat.t.http().get('/auth/free/bob').expect(200);
+    expect(free.body.free).toBe(false);
+    expect(free.body.ideas).toHaveLength(3);
+    await register('bobby').expect(201);
   });
 
   it('a deletion that fails can be tried again', async () => {
@@ -148,6 +161,27 @@ describe('safe', () => {
     const older = (await get(`/chat/general?before=${before}`)).body;
     expect(older.messages.length + body.messages.length).toBe(50);
   }, 30_000);
+});
+
+it('nobody can open endless connections without signing in', async () => {
+  const t = await startApp({ TRUST_PROXY: '1' });
+  try {
+    const open = (address: string) =>
+      t
+        .http()
+        .get('/socket.io/?EIO=4&transport=polling')
+        .set('X-Forwarded-For', address)
+        .then(({ status }) => status);
+    const all: number[] = [];
+    for (let i = 0; i < 31; i++) {
+      const some = Array.from({ length: 20 }, () => open('203.0.113.7'));
+      all.push(...(await Promise.all(some)));
+    }
+    expect(all.filter((status) => status === 200)).toHaveLength(600);
+    expect(await open('203.0.113.8')).toBe(200);
+  } finally {
+    await t.stop();
+  }
 });
 
 describe('new accounts', () => {
