@@ -45,7 +45,9 @@ export const CurrentSession = createParamDecorator(
 export const CurrentUser = createParamDecorator(
   (_: unknown, context: ExecutionContext) => sessionOf(context).user,
 );
+export const usernameOf = (context: ExecutionContext) =>
+  sessionOf(context).user.username;
 /** Only the username, which is all that most actions need. */
 export const Me = createParamDecorator(
-  (_: unknown, context: ExecutionContext) => sessionOf(context).user.username,
+  (_: unknown, context: ExecutionContext) => usernameOf(context),
 );

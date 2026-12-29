@@ -7,6 +7,7 @@ import { LaterService } from '../later/later.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MembersService } from '../rooms/members.service';
+import { SiteReportsService } from '../owner/site-reports.service';
 import { ReportsService } from '../rooms/reports.service';
 import { RoomsService } from '../rooms/rooms.service';
 import { StatusesService } from '../statuses/statuses.service';
@@ -23,6 +24,7 @@ export class AccountService {
     private readonly members: MembersService,
     private readonly removal: RemovalService,
     private readonly reports: ReportsService,
+    private readonly siteReports: SiteReportsService,
     private readonly notifications: NotificationsService,
     private readonly direct: DirectService,
     private readonly later: LaterService,
@@ -36,6 +38,22 @@ export class AccountService {
     await this.calls.endOf(me, blocked);
     await this.notifications.forgetInvitesFrom(blocked, me);
     this.statuses.refresh(me, blocked);
+  }
+
+  /** They are out at once. What they wrote stays, but nothing new appears by itself. */
+  async lock(user: UserDocument) {
+    const { username } = user;
+    // First, so that nobody can sign in or connect in the meantime.
+    await this.users.setLocked(user.id, true);
+    await this.cutOff(user);
+    await this.statuses.forgetPerson(username);
+    await this.later.forgetPerson(username);
+  }
+
+  private async cutOff({ id, username }: UserDocument) {
+    await this.auth.endSessions(id);
+    this.live.endPerson(username);
+    await this.calls.endOf(username);
   }
 
   /** For good, with everything that is only theirs. */
@@ -54,15 +72,14 @@ export class AccountService {
 
   private async forget(user: UserDocument) {
     const { username } = user;
-    await this.auth.endSessions(user.id);
-    this.live.endPerson(username);
-    await this.calls.endOf(username);
+    await this.cutOff(user);
     await this.statuses.forgetPerson(username);
     await this.later.forgetPerson(username);
     const rooms = await this.members.roomsOf(username);
     await this.rooms.forgetPerson(username);
     await this.removal.forgetPerson(username);
     await this.reports.forgetPerson(username);
+    await this.siteReports.forgetPerson(username);
     // Their name was in many messages, votes and bills.
     for (const { room } of rooms) {
       this.live.toMembers(room, 'messages:changed', { room });

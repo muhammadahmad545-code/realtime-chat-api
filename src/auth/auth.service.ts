@@ -58,6 +58,14 @@ interface SignedIn {
   user: Profile;
 }
 
+/** Only said to someone who proved that it is their account. */
+function mustBeOpen(user: UserDocument) {
+  if (!user.lockedAt) return;
+  throw new ForbiddenException(
+    'The owner of this website has locked your account, so you cannot sign in',
+  );
+}
+
 @Injectable()
 export class AuthService implements OnModuleInit {
   /** Compared against when the username does not exist, so both cases take equally long. */
@@ -142,6 +150,7 @@ export class AuthService implements OnModuleInit {
       throw new UnauthorizedException('Wrong username or password');
     }
     passwords.giveBack(name);
+    mustBeOpen(user);
     if (user.twoStep) {
       if (!dto.code) return { needsCode: true };
       this.mayTry(codes, name);
@@ -167,6 +176,7 @@ export class AuthService implements OnModuleInit {
     ) {
       throw wrong();
     }
+    mustBeOpen(user);
     this.mustBeStrong(dto.password, user.username);
     const recoveryCode = newRecoveryCode();
     const secrets = {
@@ -282,7 +292,7 @@ export class AuthService implements OnModuleInit {
       this.signIns.findOne({ _id: String(sid), userId: sub }),
       this.users.findById(sub),
     ]);
-    if (!signIn || !user || user.leaving) throw signInAgain();
+    if (!signIn || !user || user.leaving || user.lockedAt) throw signInAgain();
     if (Date.now() - signIn.lastUsedAt.getTime() > LAST_USED_EVERY_MS) {
       await this.signIns.updateOne(
         { _id: sid },

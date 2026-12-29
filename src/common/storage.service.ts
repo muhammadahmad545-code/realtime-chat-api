@@ -35,6 +35,15 @@ export class StorageService {
     return this.need(1000, 0.95, 'The app has no free space right now');
   }
 
+  /** In whole megabytes, for the owner of the website. Null when it cannot be seen. */
+  async space() {
+    await this.look();
+    return {
+      usedMb: this.used ? Math.ceil(this.used / MB) : null,
+      limitMb: this.config.storageMb || null,
+    };
+  }
+
   private async need(bytes: number, share: number, problem: string) {
     if (!this.config.storageMb) return;
     if (Date.now() - this.lookedAt > LOOK_EVERY_MS) await this.look();

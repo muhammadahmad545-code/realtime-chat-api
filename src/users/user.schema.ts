@@ -87,6 +87,10 @@ export class User {
   @Prop()
   leaving?: boolean;
 
+  /** Since when the owner of the website keeps them out. */
+  @Prop({ type: Date })
+  lockedAt?: Date;
+
   createdAt: Date;
 }
 

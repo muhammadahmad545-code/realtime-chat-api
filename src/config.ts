@@ -19,6 +19,10 @@ export interface AppConfig {
   callServers: CallServer[];
   /** How big the database may get. 0 when there is no limit. */
   storageMb: number;
+  /** The username of whoever looks after the website, in small letters. */
+  siteOwner: string;
+  /** On a live site, that account must be there before the setting. */
+  siteOwnerMayRegister: boolean;
 }
 
 export interface CallServer {
@@ -111,5 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     requestsPerMinute: loadRequestsPerMinute(env),
     callServers: callServers(env),
     storageMb: wholeNumber(env, 'STORAGE_MB', 512, 0),
+    siteOwner: (env.SITE_OWNER ?? '').trim().replace(/^@/, '').toLowerCase(),
+    siteOwnerMayRegister: local,
   };
 }

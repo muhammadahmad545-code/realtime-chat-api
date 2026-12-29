@@ -28,6 +28,10 @@ import {
 } from '../notifications/notification.schema';
 import { NotificationsController } from '../notifications/notifications.controller';
 import { NotificationsService } from '../notifications/notifications.service';
+import { OwnerController, SiteController } from '../owner/owner.controller';
+import { OwnerService } from '../owner/owner.service';
+import { SiteReport, SiteReportSchema } from '../owner/site-report.schema';
+import { SiteReportsService } from '../owner/site-reports.service';
 import { PushController } from '../push/push.controller';
 import { Reminder, ReminderSchema } from '../reminders/reminder.schema';
 import { RemindersController } from '../reminders/reminders.controller';
@@ -85,6 +89,7 @@ import { RemovalService } from './removal.service';
       { name: Reminder.name, schema: ReminderSchema },
       { name: Sticker.name, schema: StickerSchema },
       { name: Status.name, schema: StatusSchema },
+      { name: SiteReport.name, schema: SiteReportSchema },
     ]),
     AuthModule,
     ImagesModule,
@@ -107,6 +112,8 @@ import { RemovalService } from './removal.service';
     GamesController,
     BillsController,
     StatusesController,
+    SiteController,
+    OwnerController,
   ],
   providers: [
     MessageViews,
@@ -133,6 +140,8 @@ import { RemovalService } from './removal.service';
     StatusesService,
     CallsService,
     AccountService,
+    SiteReportsService,
+    OwnerService,
     ClockService,
     ChatGateway,
   ],

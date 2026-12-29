@@ -2,6 +2,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
@@ -73,6 +74,8 @@ export const privacyOf = (user: UserDocument) => ({
 
 @Injectable()
 export class UsersService implements OnModuleInit {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     @InjectModel(User.name) private readonly users: Model<User>,
     @InjectModel(GoneName.name) private readonly gone: Model<GoneName>,
@@ -83,6 +86,11 @@ export class UsersService implements OnModuleInit {
     await this.users.init();
     // The server stopped in the middle of it. They can sign in and try again.
     await this.users.updateMany({ leaving: true }, { $unset: { leaving: 1 } });
+    if (this.config.siteOwner && !(await this.siteOwner())) {
+      this.logger.warn(
+        'Nobody has the username in SITE_OWNER. Take it out, create that account, and set it again.',
+      );
+    }
   }
 
   async create(
@@ -132,9 +140,59 @@ export class UsersService implements OnModuleInit {
   private goneId = (username: string) =>
     hidden(`username ${username.toLowerCase()}`, this.config.jwtSecret);
 
-  /** By someone who deleted their account. */
+  /**
+   * By someone who deleted their account. Or it is the owner of the website, whose account
+   * is not there: whoever took that name could do everything.
+   */
   private async wasUsed(username: string): Promise<boolean> {
+    if (this.isSiteOwner(username) && !this.config.siteOwnerMayRegister) {
+      return true;
+    }
     return !!(await this.gone.exists({ _id: this.goneId(username) }));
+  }
+
+  // ---- For the owner of the website ----
+
+  isSiteOwner(username: string): boolean {
+    return username.toLowerCase() === this.config.siteOwner;
+  }
+
+  /** Their username as they write it, when there is such an account. */
+  async siteOwner(): Promise<string | null> {
+    if (!this.config.siteOwner) return null;
+    const user = await this.users
+      .findOne({ username: this.config.siteOwner })
+      .collation(IGNORE_CASE);
+    return user?.username ?? null;
+  }
+
+  async count() {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60_000);
+    const [people, newPeople, locked] = await Promise.all([
+      this.users.countDocuments(),
+      this.users.countDocuments({ createdAt: { $gt: weekAgo } }),
+      this.users.countDocuments({ lockedAt: { $exists: true } }),
+    ]);
+    return { people, newPeople, locked };
+  }
+
+  forOwner(text: string, locked: boolean) {
+    const matches = containsText(text.replace(/^@/, ''));
+    return this.users
+      .find({
+        ...(text && { $or: [{ username: matches }, { name: matches }] }),
+        ...(locked && { lockedAt: { $exists: true } }),
+      })
+      .sort({ _id: -1 })
+      .limit(50);
+  }
+
+  /** From here on nobody can sign in to it, until this is taken back. */
+  async setLocked(id: string, locked: boolean) {
+    await this.users.updateOne(
+      { _id: id },
+      locked ? { $set: { lockedAt: new Date() } } : { $unset: { lockedAt: 1 } },
+    );
   }
 
   findById(id: string) {
@@ -159,10 +217,11 @@ export class UsersService implements OnModuleInit {
     if (!text) return [];
     const wanted = text.replace(/^@/, '');
     const matches = containsText(wanted);
+    const open = { lockedAt: { $exists: false } };
     const [exact, found] = await Promise.all([
-      this.users.findOne({ username: wanted }).collation(IGNORE_CASE),
+      this.users.findOne({ username: wanted, ...open }).collation(IGNORE_CASE),
       this.users
-        .find({ $or: [{ username: matches }, { name: matches }] })
+        .find({ $or: [{ username: matches }, { name: matches }], ...open })
         .sort({ username: 1 })
         .limit(10),
     ]);

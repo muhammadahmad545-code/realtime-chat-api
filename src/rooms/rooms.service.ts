@@ -19,6 +19,7 @@ import { ImagesService } from '../images/images.service';
 import { LaterService } from '../later/later.service';
 import { LiveService } from '../live/live.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { SiteReportsService } from '../owner/site-reports.service';
 import { RemindersService } from '../reminders/reminders.service';
 import { SavedService } from '../saved/saved.service';
 import { UsersService } from '../users/users.service';
@@ -150,6 +151,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     private readonly images: ImagesService,
     private readonly removal: RemovalService,
     private readonly reports: ReportsService,
+    private readonly siteReports: SiteReportsService,
     private readonly saved: SavedService,
     private readonly later: LaterService,
     private readonly reminders: RemindersService,
@@ -482,7 +484,8 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
     await this.direct.forgetPersonIn(name, username);
   }
 
-  private async erase(name: string) {
+  /** Deletes it with everything in it. Who may do that is checked before. */
+  async erase(name: string) {
     // First nobody can get in, last the room itself goes: if the server stops halfway, it
     // finishes when it starts again. The name stays taken until all messages are gone.
     await this.rooms.updateOne({ name }, { $set: { closing: true } });
@@ -505,6 +508,7 @@ export class RoomsService implements OnModuleInit, OnApplicationBootstrap {
       this.bans.deleteMany({ room: name }),
       this.mutes.deleteMany({ room: name }),
       this.reports.forgetRoom(name),
+      this.siteReports.closeAbout('group', name),
       this.notifications.forgetRoom(name),
       this.saved.forgetRoom(name),
       this.later.forgetRoom(name),
