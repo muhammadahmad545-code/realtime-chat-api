@@ -4,7 +4,7 @@
 
 The server of a real-time chat: accounts, public and private groups, direct messages, roles, live messages with replies, reactions, documents and stickers, notifications and moderation. Built with NestJS, Socket.IO and MongoDB.
 
-The website that uses it is [realtime-chat-ui](https://github.com/muhammadahmad545-code/realtime-chat-ui), where you can also see screenshots.
+The website that uses it is [realtime-chat-ui](https://github.com/muhammadahmad545-code/realtime-chat-ui), where you can also see screenshots. Both are online at [the-realtime-chat.pages.dev](https://the-realtime-chat.pages.dev).
 
 ## Run it
 
@@ -221,6 +221,8 @@ All are explained in [.env.example](.env.example): `NODE_ENV`, `PORT`, `MONGODB_
 | Health check  | `/health`                                                                                                |
 
 Set `MONGOMS_DISABLE_POSTINSTALL` to `1` as well, so the host does not download the database that only the tests need. The Node version is in `.node-version`. Run one copy of the server.
+
+The live server is on Railway, with MongoDB Atlas. Railway waits for GitHub Actions, so a new version only starts when all tests pass. Its log counted two proxies, so `TRUST_PROXY` is `2` there.
 
 A free host may put the server to sleep when nobody is there. The website then says that the server is starting, and messages for later are sent when it is awake.
 
